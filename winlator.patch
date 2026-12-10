@@ -254,16 +254,18 @@ index 0000000..1007955
 +}
 diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
 new file mode 100644
-index 0000000..83714c6
+index 0000000..6251afc
 --- /dev/null
 +++ b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,194 @@
 +package com.winlator.inputcontrols;
 +
 +import com.winlator.xserver.XKeycode;
 +
 +import java.util.EnumMap;
 +import java.util.EnumSet;
++import java.util.HashSet;
++import java.util.Set;
 +
 +/** Maps touch gestures to the Windows game's keyboard controls. */
 +public final class TouhouTouchControls {
@@ -286,15 +288,18 @@ index 0000000..83714c6
 +    private final MotionSink motion;
 +    private final EnumSet<XKeycode> held = EnumSet.noneOf(XKeycode.class);
 +    private final EnumMap<XKeycode, Long> taps = new EnumMap<>(XKeycode.class);
++    private final Set<Integer> menuPointers = new HashSet<>();
 +    private int primaryPointer = NO_POINTER;
 +    private int secondaryPointer = NO_POINTER;
 +    private float previousX;
 +    private float previousY;
++    private float secondaryStartX;
++    private float secondaryStartY;
 +    private float dragX;
 +    private float dragY;
 +    private boolean playing;
-+    private boolean menuMoved;
-+    private boolean menuBack;
++    private boolean menuTapCancelled;
++    private boolean menuTwoFinger;
 +    private long nextMenuStep;
 +    private long shootUntil;
 +
@@ -313,14 +318,30 @@ index 0000000..83714c6
 +    }
 +
 +    public void down(int pointer, float x, float y) {
++        if (!playing) {
++            if (!menuPointers.add(pointer)) return;
++            if (menuPointers.size() > 1) {
++                if (menuTwoFinger) {
++                    menuTapCancelled = true;
++                } else {
++                    menuTwoFinger = true;
++                    secondaryPointer = pointer;
++                    secondaryStartX = x;
++                    secondaryStartY = y;
++                }
++                return;
++            }
++            menuTapCancelled = false;
++            menuTwoFinger = false;
++            nextMenuStep = 0;
++        }
++
 +        if (primaryPointer == NO_POINTER) {
 +            primaryPointer = pointer;
 +            previousX = x;
 +            previousY = y;
-+            menuMoved = false;
-+            menuBack = false;
-+            shootUntil = 0;
 +            if (playing) {
++                shootUntil = 0;
 +                dragX = dragY = 0f;
 +                motion.update(true, 0f, 0f);
 +                setPressed(XKeycode.KEY_Z, true);
@@ -328,12 +349,15 @@ index 0000000..83714c6
 +            }
 +        } else if (secondaryPointer == NO_POINTER) {
 +            secondaryPointer = pointer;
-+            menuBack = !playing;
-+            setPressed(XKeycode.KEY_SHIFT_L, playing);
++            setPressed(XKeycode.KEY_SHIFT_L, true);
 +        }
 +    }
 +
 +    public void move(int pointer, float x, float y, long now) {
++        if (!playing && pointer == secondaryPointer) {
++            if (isMenuSwipe(x - secondaryStartX, y - secondaryStartY)) menuTapCancelled = true;
++            return;
++        }
 +        if (pointer != primaryPointer) return;
 +        float dx = x - previousX;
 +        float dy = y - previousY;
@@ -343,9 +367,9 @@ index 0000000..83714c6
 +            dragY += dy * scale;
 +            if (dx != 0 || dy != 0) motion.update(true, dragX, dragY);
 +        } else {
-+            if (Math.max(Math.abs(dx), Math.abs(dy)) < MENU_SWIPE || menuBack) return;
-+            menuMoved = true;
-+            if (now < nextMenuStep) return;
++            if (!isMenuSwipe(dx, dy)) return;
++            menuTapCancelled = true;
++            if (menuTwoFinger || now < nextMenuStep) return;
 +            XKeycode direction = Math.abs(dx) >= Math.abs(dy)
 +                    ? (dx < 0 ? XKeycode.KEY_LEFT : XKeycode.KEY_RIGHT)
 +                    : (dy < 0 ? XKeycode.KEY_UP : XKeycode.KEY_DOWN);
@@ -357,18 +381,24 @@ index 0000000..83714c6
 +    }
 +
 +    public void up(int pointer, long now) {
++        if (!playing) {
++            if (!menuPointers.remove(pointer)) return;
++            if (pointer == primaryPointer) primaryPointer = NO_POINTER;
++            if (pointer == secondaryPointer) secondaryPointer = NO_POINTER;
++            if (menuPointers.isEmpty() && !menuTapCancelled) {
++                tap(menuTwoFinger ? XKeycode.KEY_X : XKeycode.KEY_Z, now);
++            }
++            return;
++        }
++
 +        if (pointer == secondaryPointer) {
 +            secondaryPointer = NO_POINTER;
 +            setPressed(XKeycode.KEY_SHIFT_L, false);
 +        } else if (pointer == primaryPointer) {
 +            primaryPointer = NO_POINTER;
-+            if (playing) {
-+                motion.update(false, 0f, 0f);
-+                setPressed(XKeycode.KEY_SHIFT_L, false);
-+                shootUntil = now + SHOT_TAIL_MS;
-+            } else if (menuBack || !menuMoved) {
-+                tap(menuBack ? XKeycode.KEY_X : XKeycode.KEY_Z, now);
-+            }
++            motion.update(false, 0f, 0f);
++            setPressed(XKeycode.KEY_SHIFT_L, false);
++            shootUntil = now + SHOT_TAIL_MS;
 +        }
 +    }
 +
@@ -401,10 +431,15 @@ index 0000000..83714c6
 +        for (XKeycode key : held) sink.setPressed(key, false);
 +        held.clear();
 +        taps.clear();
++        menuPointers.clear();
 +        primaryPointer = secondaryPointer = NO_POINTER;
 +        dragX = dragY = 0f;
-+        shootUntil = nextMenuStep = 0;
++        shootUntil = 0;
 +        motion.update(false, 0f, 0f);
++    }
++
++    private static boolean isMenuSwipe(float dx, float dy) {
++        return Math.max(Math.abs(dx), Math.abs(dy)) >= MENU_SWIPE;
 +    }
 +
 +    private void tap(XKeycode key, long now) {
@@ -625,17 +660,19 @@ index 7470b18..ba9f241 100644
      <string name="remove">Remove</string>
 diff --git a/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java b/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java
 new file mode 100644
-index 0000000..eb73815
+index 0000000..1dce66a
 --- /dev/null
 +++ b/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,145 @@
 +package com.winlator.inputcontrols;
 +
 +import com.winlator.xserver.XKeycode;
 +
 +import org.junit.Test;
 +
++import java.util.ArrayList;
 +import java.util.EnumSet;
++import java.util.List;
 +
 +import static org.junit.Assert.assertEquals;
 +import static org.junit.Assert.assertFalse;
@@ -692,5 +729,83 @@ index 0000000..eb73815
 +        controls.cancel();
 +        assertTrue(keys.isEmpty());
 +        assertFalse(controls.needsTick());
++    }
++
++    @Test
++    public void twoFingerTapGoesBackOnceAfterBothFingersLift() {
++        for (int first = 1; first <= 2; first++) {
++            List<XKeycode> presses = new ArrayList<>();
++            TouhouTouchControls controls = menuControls(presses);
++            controls.down(1, 10f, 20f);
++            controls.down(2, 70f, 20f);
++            controls.move(1, 12f, 17f, 15);
++            controls.move(2, 68f, 23f, 20);
++            controls.up(first, 25);
++            assertTrue(presses.isEmpty());
++
++            controls.up(3 - first, 30);
++            assertEquals(List.of(XKeycode.KEY_X), presses);
++        }
++    }
++
++    @Test
++    public void twoFingerDragDoesNotGoBackWhenEitherFingerMoves() {
++        for (int moving = 1; moving <= 2; moving++) {
++            List<XKeycode> presses = new ArrayList<>();
++            TouhouTouchControls controls = menuControls(presses);
++            controls.down(1, 10f, 20f);
++            controls.down(2, 70f, 20f);
++            controls.move(moving, moving == 1 ? 50f : 110f, 20f, 20);
++            controls.up(1, 25);
++            controls.up(2, 30);
++            assertTrue(presses.isEmpty());
++        }
++    }
++
++    @Test
++    public void newSwipeCanStepDuringPreviousGesturesRepeatDelay() {
++        List<XKeycode> presses = new ArrayList<>();
++        TouhouTouchControls controls = menuControls(presses);
++        controls.down(1, 10f, 10f);
++        controls.move(1, 45f, 10f, 5);
++        controls.up(1, 10);
++        controls.tick(65);
++
++        controls.down(2, 45f, 10f);
++        controls.move(2, 10f, 10f, 75);
++        controls.up(2, 85);
++        assertEquals(List.of(XKeycode.KEY_RIGHT, XKeycode.KEY_LEFT), presses);
++    }
++
++    @Test
++    public void extraFingerOrCancelledGestureDoesNotConfirmOrGoBack() {
++        List<XKeycode> presses = new ArrayList<>();
++        TouhouTouchControls controls = menuControls(presses);
++        controls.down(1, 10f, 10f);
++        controls.down(2, 70f, 10f);
++        controls.up(1, 10);
++        controls.down(3, 120f, 10f);
++        controls.up(2, 20);
++        controls.down(4, 10f, 10f);
++        controls.up(3, 25);
++        controls.up(4, 30);
++        assertTrue(presses.isEmpty());
++
++        controls.down(5, 70f, 10f);
++        controls.down(6, 10f, 10f);
++        controls.cancel();
++        controls.up(5, 40);
++        controls.up(6, 45);
++        assertTrue(presses.isEmpty());
++
++        controls.down(7, 10f, 10f);
++        controls.up(7, 50);
++        assertEquals(List.of(XKeycode.KEY_Z), presses);
++    }
++
++    private static TouhouTouchControls menuControls(List<XKeycode> presses) {
++        return new TouhouTouchControls((key, pressed) -> {
++            if (pressed) presses.add(key);
++        }, (active, x, y) -> {});
 +    }
 +}
