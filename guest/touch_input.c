@@ -39,8 +39,6 @@ static DWORD next_stage_open;
 static uint32_t last_epoch;
 static float last_x;
 static float last_y;
-static float pending_x;
-static float pending_y;
 static BOOL has_origin;
 
 static BOOL game_file(wchar_t path[MAX_PATH], const wchar_t *name) {
@@ -109,53 +107,39 @@ __attribute__((used, noinline)) static void apply_drag(uint8_t *player) {
     publish_stage_frame(live);
 
     TouchInput packet;
-    if (!sample(&packet)) return;
-    BOOL motion = packet.active || packet.magic != TOUCH_MAGIC;
-    if (!motion || !isfinite(packet.x) || !isfinite(packet.y)) {
-        has_origin = FALSE;
-        pending_x = pending_y = 0.0f;
-        return;
-    }
+    if (!sample(&packet) || !isfinite(packet.x) || !isfinite(packet.y)) return;
 
     BOOL same_epoch = has_origin && last_epoch == packet.epoch;
-    if (!same_epoch) pending_x = pending_y = 0.0f;
-    pending_x += packet.x - (same_epoch ? last_x : 0.0f);
-    pending_y += packet.y - (same_epoch ? last_y : 0.0f);
+    float dx = packet.x - (same_epoch ? last_x : 0.0f);
+    float dy = packet.y - (same_epoch ? last_y : 0.0f);
+    // Remember inactive and blocked samples too, including release records from older hosts.
     has_origin = TRUE;
     last_epoch = packet.epoch;
     last_x = packet.x;
     last_y = packet.y;
 
-    if (!live || player[0] == 1 || player[0] == 2) {
-        pending_x = pending_y = 0.0f;
-        return;
-    }
+    if (packet.magic != TOUCH_MAGIC || !packet.active || !live || player[0] == 1 || player[0] == 2) return;
 
-    float magnitude = hypotf(pending_x, pending_y);
-    if (magnitude == 0.0f) return;
+    float magnitude = hypotf(dx, dy);
+    if (!isfinite(magnitude) || magnitude == 0.0f) return;
 
     const uint8_t *normal = *(const uint8_t **)(player + 0xe2a74);
     float speed = normal ? *(const float *)(normal + 0x24) : 0.0f;
+    if (!isfinite(speed) || speed <= 0.0f) return;
+
     float focus_ratio = 1.0f;
-    if (player[3] && isfinite(speed) && speed > 0.0f) {
+    if (player[3]) {
         const uint8_t *focused = *(const uint8_t **)(player + 0xe2a78);
         focus_ratio = focused ? *(const float *)(focused + 0x28) / speed : 0.0f;
-    }
-    if (!isfinite(magnitude) || !isfinite(speed) || speed <= 0.0f || !isfinite(focus_ratio) || focus_ratio <= 0.0f) {
-        pending_x = pending_y = 0.0f;
-        return;
+        if (!isfinite(focus_ratio) || focus_ratio <= 0.0f) return;
     }
 
-    // Spend one frame of screen-relative travel. Focus changes the world distance, not the amount spent.
+    // Cap this sample at one tick of movement and discard any excess.
     float scale = magnitude > speed ? speed / magnitude : 1.0f;
-    float dx = pending_x * scale;
-    float dy = pending_y * scale;
-    pending_x -= dx;
-    pending_y -= dy;
 
     // The following stock instructions integrate velocity and clamp the player to the field.
-    *(float *)(player + 0x3f8) = dx * focus_ratio * *(const float *)(player + 0x404);
-    *(float *)(player + 0x3fc) = dy * focus_ratio * *(const float *)(player + 0x408);
+    *(float *)(player + 0x3f8) = dx * scale * focus_ratio * *(const float *)(player + 0x404);
+    *(float *)(player + 0x3fc) = dy * scale * focus_ratio * *(const float *)(player + 0x408);
 }
 
 __attribute__((naked)) static void movement_adapter(void) {
