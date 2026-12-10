@@ -120,26 +120,27 @@ __attribute__((used, noinline)) static void apply_drag(uint8_t *player) {
 
     if (packet.magic != TOUCH_MAGIC || !packet.active || !live || player[0] == 1 || player[0] == 2) return;
 
-    float magnitude = hypotf(dx, dy);
-    if (!isfinite(magnitude) || magnitude == 0.0f) return;
-
-    const uint8_t *normal = *(const uint8_t **)(player + 0xe2a74);
-    float speed = normal ? *(const float *)(normal + 0x24) : 0.0f;
-    if (!isfinite(speed) || speed <= 0.0f) return;
+    if (dx == 0.0f && dy == 0.0f) return;
 
     float focus_ratio = 1.0f;
     if (player[3]) {
+        const uint8_t *normal = *(const uint8_t **)(player + 0xe2a74);
         const uint8_t *focused = *(const uint8_t **)(player + 0xe2a78);
-        focus_ratio = focused ? *(const float *)(focused + 0x28) / speed : 0.0f;
+        if (!normal || !focused) return;
+        float speed = *(const float *)(normal + 0x24);
+        if (!isfinite(speed) || speed <= 0.0f) return;
+        focus_ratio = *(const float *)(focused + 0x28) / speed;
         if (!isfinite(focus_ratio) || focus_ratio <= 0.0f) return;
     }
 
-    // Cap this sample at one tick of movement and discard any excess.
-    float scale = magnitude > speed ? speed / magnitude : 1.0f;
+    // Round to the game's float format before checking values held in x87 registers.
+    volatile float vx = dx * focus_ratio * *(const float *)(player + 0x404);
+    volatile float vy = dy * focus_ratio * *(const float *)(player + 0x408);
+    if (!isfinite(vx) || !isfinite(vy)) return;
 
     // The following stock instructions integrate velocity and clamp the player to the field.
-    *(float *)(player + 0x3f8) = dx * scale * focus_ratio * *(const float *)(player + 0x404);
-    *(float *)(player + 0x3fc) = dy * scale * focus_ratio * *(const float *)(player + 0x408);
+    *(float *)(player + 0x3f8) = vx;
+    *(float *)(player + 0x3fc) = vy;
 }
 
 __attribute__((naked)) static void movement_adapter(void) {
