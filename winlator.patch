@@ -1,0 +1,696 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 5a2f248..5bbcd0f 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -9,7 +9,7 @@ android {
+         minSdkVersion 26
+         targetSdkVersion 28
+         versionCode 33
+-        versionName "11.2"
++        versionName "0.1.0"
+     }
+ 
+     buildTypes {
+diff --git a/app/src/main/java/com/winlator/MainActivity.java b/app/src/main/java/com/winlator/MainActivity.java
+index dd126b1..e8b5fad 100644
+--- a/app/src/main/java/com/winlator/MainActivity.java
++++ b/app/src/main/java/com/winlator/MainActivity.java
+@@ -10,6 +10,7 @@ import android.content.res.Configuration;
+ import android.net.Uri;
+ import android.os.Bundle;
+ import android.view.MenuItem;
++import android.widget.Toast;
+ 
+ import androidx.annotation.IntRange;
+ import androidx.annotation.NonNull;
+@@ -25,13 +26,23 @@ import androidx.fragment.app.FragmentManager;
+ import androidx.preference.PreferenceManager;
+ 
+ import com.google.android.material.navigation.NavigationView;
++import com.winlator.container.Container;
++import com.winlator.container.ContainerManager;
++import com.winlator.container.DXWrappers;
++import com.winlator.container.GraphicsDrivers;
+ import com.winlator.contentdialog.AboutDialog;
+ import com.winlator.core.AppUtils;
+ import com.winlator.core.Callback;
+ import com.winlator.core.LocaleHelper;
+ import com.winlator.core.PreloaderDialog;
++import com.winlator.xenvironment.RootFS;
+ import com.winlator.xenvironment.RootFSInstaller;
+ 
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.io.File;
++
+ public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
+     public static final boolean DEBUG_MODE = false; // FIXME change to false
+     public static final @IntRange(from = 1, to = 19) byte CONTAINER_PATTERN_COMPRESSION_LEVEL = 9;
+@@ -46,6 +57,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
+     private Callback<Uri> openFileCallback;
+     private SharedPreferences preferences;
+     private Fragment currentFragment;
++    private boolean preparingTouhou;
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+@@ -186,6 +198,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
+         }
+ 
+         switch (item.getItemId()) {
++            case R.id.menu_item_touhou:
++                drawerLayout.closeDrawer(GravityCompat.START);
++                openTouhou();
++                break;
+             case R.id.menu_item_shortcuts:
+                 preferences.edit().putBoolean("show_shortcuts_first", true).apply();
+                 showFragment(new ShortcutsFragment());
+@@ -207,6 +223,62 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
+         return true;
+     }
+ 
++    private void openTouhou() {
++        if (preparingTouhou) return;
++        if (!RootFS.find(this).isValid()) {
++            Toast.makeText(this, R.string.th08_runtime_loading, Toast.LENGTH_SHORT).show();
++            return;
++        }
++
++        File game = new File(AppUtils.DIRECTORY_DOWNLOADS, "TH08-Windows");
++        for (String filename : new String[]{"th08.exe", "th08.dat", "thbgm.dat", "dinput8.dll"}) {
++            if (!new File(game, filename).isFile()) {
++                Toast.makeText(this, getString(R.string.th08_missing_file, filename), Toast.LENGTH_LONG).show();
++                return;
++            }
++        }
++
++        File executable = new File(game, "th08.exe");
++        ContainerManager manager = new ContainerManager(this);
++        Container container = manager.getContainerById(preferences.getInt("th08_container_id", 0));
++        if (container != null) {
++            launchTouhou(container, executable);
++            return;
++        }
++
++        JSONObject config = new JSONObject();
++        try {
++            config.put("name", "TH08 Touch");
++            config.put("screenSize", "640x480");
++            config.put("dxwrapper", DXWrappers.WINED3D);
++            config.put("graphicsDriver", GraphicsDrivers.DEFAULT_VULKAN_DRIVER + "," + GraphicsDrivers.VIRGL);
++            config.put("envVars", Container.DEFAULT_ENV_VARS + " WINEDLLOVERRIDES=dinput8=n,b");
++        } catch (JSONException invalidConfig) {
++            throw new IllegalStateException(invalidConfig);
++        }
++
++        preparingTouhou = true;
++        preloaderDialog.show(R.string.th08_runtime_loading);
++        manager.createContainerAsync(config, created -> {
++            preparingTouhou = false;
++            preloaderDialog.close();
++            if (created == null) {
++                Toast.makeText(this, R.string.th08_container_error, Toast.LENGTH_LONG).show();
++                return;
++            }
++            preferences.edit().putInt("th08_container_id", created.id).apply();
++            if (!isFinishing() && !isDestroyed()) launchTouhou(created, executable);
++        });
++    }
++
++    private void launchTouhou(Container container, File executable) {
++        Intent intent = new Intent(this, XServerDisplayActivity.class);
++        intent.putExtra("container_id", container.id);
++        intent.putExtra("exec_path", executable.getAbsolutePath());
++        intent.putExtra("th08_touch", true);
++        startActivity(intent);
++    }
++
+     public void showFragment(Fragment fragment) {
+         FragmentManager fragmentManager = getSupportFragmentManager();
+         fragmentManager.beginTransaction()
+@@ -216,4 +288,4 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
+         drawerLayout.closeDrawer(GravityCompat.START);
+         currentFragment = fragment;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/com/winlator/XServerDisplayActivity.java b/app/src/main/java/com/winlator/XServerDisplayActivity.java
+index 18acd68..a574a14 100644
+--- a/app/src/main/java/com/winlator/XServerDisplayActivity.java
++++ b/app/src/main/java/com/winlator/XServerDisplayActivity.java
+@@ -72,6 +72,8 @@ import com.winlator.widget.FrameRating;
+ import com.winlator.widget.InputControlsView;
+ import com.winlator.widget.MagnifierView;
+ import com.winlator.widget.TouchpadView;
++import com.winlator.widget.TouhouTouchView;
++import com.winlator.inputcontrols.TouhouMotionFile;
+ import com.winlator.widget.XServerView;
+ import com.winlator.winhandler.TaskManagerDialog;
+ import com.winlator.winhandler.WinHandler;
+@@ -106,6 +108,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+     private XServerView xServerView;
+     private InputControlsView inputControlsView;
+     private TouchpadView touchpadView;
++    private TouhouTouchView touhouTouchView;
+     private XEnvironment environment;
+     private DrawerLayout drawerLayout;
+     private Container container;
+@@ -296,6 +299,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+     @Override
+     public void onWindowFocusChanged(boolean hasFocus) {
+         super.onWindowFocusChanged(hasFocus);
++        if (!hasFocus && touhouTouchView != null) touhouTouchView.cancelInput();
+ 
+         if (hasFocus) {
+             if (capturePointerOnExternalMouse) {
+@@ -325,6 +329,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+ 
+     @Override
+     public void onPause() {
++        if (touhouTouchView != null) touhouTouchView.cancelInput();
+         ForegroundService.onPauseSession(this);
+         super.onPause();
+         if (environment != null && !isInPictureInPictureMode()) {
+@@ -351,6 +356,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+     public void onBackPressed() {
+         if (environment != null) {
+             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
++                if (touhouTouchView != null) touhouTouchView.cancelInput();
+                 drawerLayout.openDrawer(GravityCompat.START);
+             }
+             else drawerLayout.closeDrawers();
+@@ -627,6 +633,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+             }
+         }
+ 
++        if (getIntent().getBooleanExtra("th08_touch", false)) {
++            File gameDirectory = new File(getIntent().getStringExtra("exec_path")).getParentFile();
++            try {
++                TouhouMotionFile motion = new TouhouMotionFile(gameDirectory);
++                touhouTouchView = new TouhouTouchView(this, xServer, motion, this::onBackPressed);
++                rootView.addView(touhouTouchView, new FrameLayout.LayoutParams(
++                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
++            } catch (java.io.IOException error) {
++                android.util.Log.e("TH08Touch", "Could not open the touch input file", error);
++                android.widget.Toast.makeText(this, R.string.th08_channel_error,
++                        android.widget.Toast.LENGTH_LONG).show();
++            }
++        }
++
+         if (MainActivity.DEBUG_MODE) rootView.addView(AppUtils.createDebugMsgTextView(this));
+         AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
+     }
+diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java b/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java
+new file mode 100644
+index 0000000..1007955
+--- /dev/null
++++ b/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java
+@@ -0,0 +1,44 @@
++package com.winlator.inputcontrols;
++
++import java.io.File;
++import java.io.IOException;
++import java.io.RandomAccessFile;
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.nio.channels.FileChannel;
++import java.util.concurrent.atomic.AtomicInteger;
++
++/** Shared with the in-process TH08 input adapter through the game's Downloads folder. */
++public final class TouhouMotionFile implements TouhouTouchControls.MotionSink {
++    private static final int MAGIC = 0x38485443;
++    private static final int SIZE = 24;
++    private final ByteBuffer mapped;
++    private final AtomicInteger sequence = new AtomicInteger();
++    private int gesture;
++    private boolean wasActive;
++
++    public TouhouMotionFile(File gameDirectory) throws IOException {
++        try (RandomAccessFile file = new RandomAccessFile(new File(gameDirectory, ".th08-touch"), "rw")) {
++            file.setLength(SIZE);
++            mapped = file.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, SIZE)
++                    .order(ByteOrder.LITTLE_ENDIAN);
++        }
++        update(false, 0f, 0f);
++    }
++
++    @Override
++    public void update(boolean active, float x, float y) {
++        if (active && !wasActive) gesture++;
++        wasActive = active;
++
++        // Odd means the record is being written. The atomic increments order writes across processes.
++        mapped.putInt(0, sequence.get() + 1);
++        sequence.incrementAndGet();
++        mapped.putInt(4, MAGIC);
++        mapped.putInt(8, gesture);
++        mapped.putInt(12, active ? 1 : 0);
++        mapped.putFloat(16, x);
++        mapped.putFloat(20, y);
++        mapped.putInt(0, sequence.incrementAndGet());
++    }
++}
+diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
+new file mode 100644
+index 0000000..83714c6
+--- /dev/null
++++ b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
+@@ -0,0 +1,159 @@
++package com.winlator.inputcontrols;
++
++import com.winlator.xserver.XKeycode;
++
++import java.util.EnumMap;
++import java.util.EnumSet;
++
++/** Maps touch gestures to the Windows game's keyboard controls. */
++public final class TouhouTouchControls {
++    private static final int NO_POINTER = -1;
++    private static final float FOCUS_SCALE = 0.42f;
++    private static final float MENU_SWIPE = 30f;
++    private static final long KEY_TAP_MS = 60;
++    private static final long MENU_REPEAT_MS = 120;
++    private static final long SHOT_TAIL_MS = 200;
++
++    public interface KeySink {
++        void setPressed(XKeycode key, boolean pressed);
++    }
++
++    public interface MotionSink {
++        void update(boolean active, float x, float y);
++    }
++
++    private final KeySink sink;
++    private final MotionSink motion;
++    private final EnumSet<XKeycode> held = EnumSet.noneOf(XKeycode.class);
++    private final EnumMap<XKeycode, Long> taps = new EnumMap<>(XKeycode.class);
++    private int primaryPointer = NO_POINTER;
++    private int secondaryPointer = NO_POINTER;
++    private float previousX;
++    private float previousY;
++    private float dragX;
++    private float dragY;
++    private boolean playing;
++    private boolean menuMoved;
++    private boolean menuBack;
++    private long nextMenuStep;
++    private long shootUntil;
++
++    public TouhouTouchControls(KeySink sink, MotionSink motion) {
++        this.sink = sink;
++        this.motion = motion;
++    }
++
++    public boolean isPlaying() {
++        return playing;
++    }
++
++    public void setPlaying(boolean playing) {
++        cancel();
++        this.playing = playing;
++    }
++
++    public void down(int pointer, float x, float y) {
++        if (primaryPointer == NO_POINTER) {
++            primaryPointer = pointer;
++            previousX = x;
++            previousY = y;
++            menuMoved = false;
++            menuBack = false;
++            shootUntil = 0;
++            if (playing) {
++                dragX = dragY = 0f;
++                motion.update(true, 0f, 0f);
++                setPressed(XKeycode.KEY_Z, true);
++                setPressed(XKeycode.KEY_SHIFT_L, secondaryPointer != NO_POINTER);
++            }
++        } else if (secondaryPointer == NO_POINTER) {
++            secondaryPointer = pointer;
++            menuBack = !playing;
++            setPressed(XKeycode.KEY_SHIFT_L, playing);
++        }
++    }
++
++    public void move(int pointer, float x, float y, long now) {
++        if (pointer != primaryPointer) return;
++        float dx = x - previousX;
++        float dy = y - previousY;
++        if (playing) {
++            float scale = secondaryPointer == NO_POINTER ? 1f : FOCUS_SCALE;
++            dragX += dx * scale;
++            dragY += dy * scale;
++            if (dx != 0 || dy != 0) motion.update(true, dragX, dragY);
++        } else {
++            if (Math.max(Math.abs(dx), Math.abs(dy)) < MENU_SWIPE || menuBack) return;
++            menuMoved = true;
++            if (now < nextMenuStep) return;
++            XKeycode direction = Math.abs(dx) >= Math.abs(dy)
++                    ? (dx < 0 ? XKeycode.KEY_LEFT : XKeycode.KEY_RIGHT)
++                    : (dy < 0 ? XKeycode.KEY_UP : XKeycode.KEY_DOWN);
++            tap(direction, now);
++            nextMenuStep = now + MENU_REPEAT_MS;
++        }
++        previousX = x;
++        previousY = y;
++    }
++
++    public void up(int pointer, long now) {
++        if (pointer == secondaryPointer) {
++            secondaryPointer = NO_POINTER;
++            setPressed(XKeycode.KEY_SHIFT_L, false);
++        } else if (pointer == primaryPointer) {
++            primaryPointer = NO_POINTER;
++            if (playing) {
++                motion.update(false, 0f, 0f);
++                setPressed(XKeycode.KEY_SHIFT_L, false);
++                shootUntil = now + SHOT_TAIL_MS;
++            } else if (menuBack || !menuMoved) {
++                tap(menuBack ? XKeycode.KEY_X : XKeycode.KEY_Z, now);
++            }
++        }
++    }
++
++    public void bomb(long now) {
++        tap(XKeycode.KEY_X, now);
++    }
++
++    public void escape(long now) {
++        setPlaying(false);
++        tap(XKeycode.KEY_ESC, now);
++    }
++
++    public void tick(long now) {
++        taps.entrySet().removeIf(tap -> {
++            if (now < tap.getValue()) return false;
++            setPressed(tap.getKey(), false);
++            return true;
++        });
++        if (shootUntil != 0 && now >= shootUntil) {
++            shootUntil = 0;
++            setPressed(XKeycode.KEY_Z, false);
++        }
++    }
++
++    public boolean needsTick() {
++        return !taps.isEmpty() || shootUntil != 0;
++    }
++
++    public void cancel() {
++        for (XKeycode key : held) sink.setPressed(key, false);
++        held.clear();
++        taps.clear();
++        primaryPointer = secondaryPointer = NO_POINTER;
++        dragX = dragY = 0f;
++        shootUntil = nextMenuStep = 0;
++        motion.update(false, 0f, 0f);
++    }
++
++    private void tap(XKeycode key, long now) {
++        taps.put(key, now + KEY_TAP_MS);
++        setPressed(key, true);
++    }
++
++    private void setPressed(XKeycode key, boolean pressed) {
++        if (pressed ? held.add(key) : held.remove(key)) sink.setPressed(key, pressed);
++    }
++
++}
+diff --git a/app/src/main/java/com/winlator/widget/TouhouTouchView.java b/app/src/main/java/com/winlator/widget/TouhouTouchView.java
+new file mode 100644
+index 0000000..84a0968
+--- /dev/null
++++ b/app/src/main/java/com/winlator/widget/TouhouTouchView.java
+@@ -0,0 +1,163 @@
++package com.winlator.widget;
++
++import android.content.Context;
++import android.graphics.Canvas;
++import android.graphics.Color;
++import android.graphics.Paint;
++import android.graphics.RectF;
++import android.os.SystemClock;
++import android.view.MotionEvent;
++import android.view.View;
++
++import com.winlator.R;
++import com.winlator.inputcontrols.TouhouMotionFile;
++import com.winlator.inputcontrols.TouhouTouchControls;
++import com.winlator.xserver.XServer;
++
++public final class TouhouTouchView extends View {
++    private static final int NO_POINTER = -1;
++    private static final int LONG_PRESS_MS = 600;
++    private static final int TICK_MS = 16;
++    private final TouhouTouchControls controls;
++    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
++    private final RectF bomb = new RectF();
++    private final RectF escape = new RectF();
++    private final RectF mode = new RectF();
++    private final Runnable tick = this::tick;
++    private final Runnable longEscape;
++    private boolean tickPending;
++    private int escapePointer = NO_POINTER;
++    private int modePointer = NO_POINTER;
++    private float inputScale = 1f;
++
++    public TouhouTouchView(Context context, XServer xServer, TouhouMotionFile motion, Runnable openMenu) {
++        super(context);
++        controls = new TouhouTouchControls((key, pressed) -> {
++            if (pressed) xServer.injectKeyPress(key);
++            else xServer.injectKeyRelease(key);
++        }, motion);
++        longEscape = () -> {
++            cancelInput();
++            openMenu.run();
++        };
++        paint.setTextAlign(Paint.Align.CENTER);
++        paint.setTextSize(dp(14));
++    }
++
++    @Override
++    protected void onSizeChanged(int width, int height, int previousWidth, int previousHeight) {
++        if (width <= 0 || height <= 0) return;
++        cancelInput();
++        inputScale = Math.max(640f / width, 480f / height);
++        float margin = dp(10);
++        float buttonSize = dp(48);
++        escape.set(width - margin - buttonSize, margin, width - margin, margin + buttonSize);
++        mode.set(escape.left - dp(8) - dp(62), escape.top, escape.left - dp(8), escape.bottom);
++        bomb.set(margin, height * 0.68f, margin + buttonSize, height * 0.68f + buttonSize);
++    }
++
++    @Override
++    protected void onDraw(Canvas canvas) {
++        drawButton(canvas, bomb, "B");
++        drawButton(canvas, escape, "Esc");
++        drawButton(canvas, mode, getResources().getString(controls.isPlaying()
++                ? R.string.th08_menu_mode : R.string.th08_play_mode));
++    }
++
++    @Override
++    public boolean onTouchEvent(MotionEvent event) {
++        int action = event.getActionMasked();
++        if (action == MotionEvent.ACTION_CANCEL) {
++            cancelInput();
++            return true;
++        }
++        int index = event.getActionIndex();
++        int id = event.getPointerId(index);
++        float x = event.getX(index);
++        float y = event.getY(index);
++        long now = SystemClock.uptimeMillis();
++        switch (action) {
++            case MotionEvent.ACTION_DOWN:
++            case MotionEvent.ACTION_POINTER_DOWN:
++                if (escape.contains(x, y) && escapePointer == NO_POINTER) {
++                    escapePointer = id;
++                    postDelayed(longEscape, LONG_PRESS_MS);
++                } else if (mode.contains(x, y) && modePointer == NO_POINTER) {
++                    modePointer = id;
++                } else if (bomb.contains(x, y)) {
++                    controls.bomb(now);
++                } else {
++                    controls.down(id, x * inputScale, y * inputScale);
++                }
++                break;
++            case MotionEvent.ACTION_MOVE:
++                for (int i = 0; i < event.getPointerCount(); i++) {
++                    int pointer = event.getPointerId(i);
++                    float nextX = event.getX(i);
++                    float nextY = event.getY(i);
++                    if (pointer == escapePointer && !escape.contains(nextX, nextY)) {
++                        removeCallbacks(longEscape);
++                        escapePointer = NO_POINTER;
++                    }
++                    controls.move(pointer, nextX * inputScale, nextY * inputScale, now);
++                }
++                break;
++            case MotionEvent.ACTION_UP:
++            case MotionEvent.ACTION_POINTER_UP:
++                if (id == escapePointer) {
++                    removeCallbacks(longEscape);
++                    escapePointer = NO_POINTER;
++                    if (escape.contains(x, y)) controls.escape(now);
++                    invalidate();
++                } else if (id == modePointer) {
++                    modePointer = NO_POINTER;
++                    if (mode.contains(x, y)) controls.setPlaying(!controls.isPlaying());
++                    invalidate();
++                } else {
++                    controls.up(id, now);
++                }
++                break;
++            default:
++                return true;
++        }
++        scheduleTick();
++        return true;
++    }
++
++    public void cancelInput() {
++        removeCallbacks(longEscape);
++        removeCallbacks(tick);
++        tickPending = false;
++        escapePointer = modePointer = NO_POINTER;
++        controls.cancel();
++    }
++
++    @Override
++    protected void onDetachedFromWindow() {
++        cancelInput();
++        super.onDetachedFromWindow();
++    }
++
++    private void tick() {
++        tickPending = false;
++        controls.tick(SystemClock.uptimeMillis());
++        scheduleTick();
++    }
++
++    private void scheduleTick() {
++        if (tickPending || !controls.needsTick()) return;
++        tickPending = true;
++        postDelayed(tick, TICK_MS);
++    }
++
++    private void drawButton(Canvas canvas, RectF bounds, String label) {
++        paint.setColor(0xA3212634);
++        canvas.drawRoundRect(bounds, dp(12), dp(12), paint);
++        paint.setColor(Color.WHITE);
++        canvas.drawText(label, bounds.centerX(), bounds.centerY() - (paint.ascent() + paint.descent()) / 2, paint);
++    }
++
++    private float dp(float value) {
++        return value * getResources().getDisplayMetrics().density;
++    }
++}
+diff --git a/app/src/main/res/menu/main_menu.xml b/app/src/main/res/menu/main_menu.xml
+index 40a7b19..6b440cb 100644
+--- a/app/src/main/res/menu/main_menu.xml
++++ b/app/src/main/res/menu/main_menu.xml
+@@ -2,10 +2,11 @@
+ <menu
+   xmlns:android="http://schemas.android.com/apk/res/android">
+     <group android:checkableBehavior="single">
++        <item android:icon="@drawable/icon_input_controls" android:id="@+id/menu_item_touhou" android:title="@string/th08_launch" android:checkable="false" />
+         <item android:icon="@drawable/icon_shortcut" android:id="@+id/menu_item_shortcuts" android:title="@string/shortcuts" />
+         <item android:icon="@drawable/icon_container" android:id="@+id/menu_item_containers" android:title="@string/containers" />
+         <item android:icon="@drawable/icon_input_controls" android:id="@+id/menu_item_input_controls" android:title="@string/input_controls" />
+         <item android:icon="@drawable/icon_settings" android:id="@+id/menu_item_settings" android:title="@string/settings" />
+         <item android:icon="@drawable/icon_about" android:id="@+id/menu_item_about" android:title="@string/about" />
+     </group>
+-</menu>
+\ No newline at end of file
++</menu>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 7470b18..ba9f241 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,6 +1,13 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name">Winlator</string>
++    <string name="app_name">TH08 触控</string>
++    <string name="th08_launch">启动永夜抄</string>
++    <string name="th08_play_mode">战斗</string>
++    <string name="th08_menu_mode">菜单</string>
++    <string name="th08_runtime_loading">正在准备 Windows 运行环境</string>
++    <string name="th08_missing_file">Download/TH08-Windows 缺少 %1$s</string>
++    <string name="th08_container_error">创建永夜抄运行环境失败</string>
++    <string name="th08_channel_error">无法打开触控输入文件，请检查游戏目录的写入权限</string>
+     <string name="run">Run</string>
+     <string name="edit">Edit</string>
+     <string name="remove">Remove</string>
+diff --git a/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java b/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java
+new file mode 100644
+index 0000000..eb73815
+--- /dev/null
++++ b/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java
+@@ -0,0 +1,65 @@
++package com.winlator.inputcontrols;
++
++import com.winlator.xserver.XKeycode;
++
++import org.junit.Test;
++
++import java.util.EnumSet;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++public class TouhouTouchControlsTest {
++    @Test
++    public void dragKeepsTheRatioBetweenAxesAndSecondFingerScalesBoth() {
++        EnumSet<XKeycode> keys = EnumSet.noneOf(XKeycode.class);
++        float[] vector = new float[2];
++        TouhouTouchControls controls = new TouhouTouchControls((key, pressed) -> {
++            if (pressed) keys.add(key);
++            else keys.remove(key);
++        }, (active, x, y) -> {
++            vector[0] = x;
++            vector[1] = y;
++        });
++
++        controls.setPlaying(true);
++        controls.down(1, 10f, 20f);
++        controls.move(1, 14f, 21f, 5);
++        assertEquals(4f, vector[0], 0f);
++        assertEquals(1f, vector[1], 0f);
++        assertEquals(EnumSet.of(XKeycode.KEY_Z), keys);
++
++        controls.down(2, 40f, 40f);
++        controls.move(1, 18f, 22f, 10);
++        assertEquals(4f * 0.42f, vector[0] - 4f, 0.0001f);
++        assertEquals(0.42f, vector[1] - 1f, 0.0001f);
++        assertTrue(keys.contains(XKeycode.KEY_SHIFT_L));
++
++        controls.up(1, 20);
++        assertEquals(0f, vector[0], 0f);
++        assertEquals(0f, vector[1], 0f);
++        assertFalse(keys.contains(XKeycode.KEY_SHIFT_L));
++        assertTrue(keys.contains(XKeycode.KEY_Z));
++        controls.tick(220);
++        assertTrue(keys.isEmpty());
++    }
++
++    @Test
++    public void cancellationReleasesShotFocusAndBomb() {
++        EnumSet<XKeycode> keys = EnumSet.noneOf(XKeycode.class);
++        TouhouTouchControls controls = new TouhouTouchControls((key, pressed) -> {
++            if (pressed) keys.add(key);
++            else keys.remove(key);
++        }, (active, x, y) -> {});
++
++        controls.setPlaying(true);
++        controls.down(1, 0f, 0f);
++        controls.down(2, 0f, 0f);
++        controls.bomb(5);
++        assertEquals(EnumSet.of(XKeycode.KEY_Z, XKeycode.KEY_SHIFT_L, XKeycode.KEY_X), keys);
++        controls.cancel();
++        assertTrue(keys.isEmpty());
++        assertFalse(controls.needsTick());
++    }
++}
