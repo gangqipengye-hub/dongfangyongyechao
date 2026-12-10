@@ -9,106 +9,148 @@
 #include <wchar.h>
 
 #define TOUCH_MAGIC 0x38485443u
+#define TOUCH_RELEASE_MAGIC 0x38525443u
+#define TOUCH_DRAIN_MAGIC 0x38445443u
 #define GAME_BASE ((HMODULE)0x00400000u)
 #define MOVE_SITE ((uint8_t*)0x0044ba8bu)
 #define GAME_PLAYER ((uint8_t*)0x017d5ef8u)
 #define REPLAY_MANAGER (*(uint8_t* volatile*)0x018b8a28u)
 
 typedef struct {
-    uint32_t sequence;
     uint32_t magic;
-    uint32_t gesture;
+    uint32_t epoch;
     uint32_t active;
     float x;
     float y;
 } TouchInput;
 
-_Static_assert(sizeof(TouchInput) == 24, "Touch input file format");
+typedef struct {
+    uint32_t sequence;
+    TouchInput motion;
+} TouchPacket;
 
-static const volatile TouchInput *input;
-static DWORD next_open;
-static uint32_t last_gesture;
+_Static_assert(sizeof(TouchPacket) == 24, "Touch input file format");
+
+static const volatile TouchPacket *input;
+static DWORD next_input_open;
+static volatile uint32_t *stage;
+static DWORD next_stage_open;
+static uint32_t last_epoch;
 static float last_x;
 static float last_y;
-static BOOL was_active;
+static float pending_x;
+static float pending_y;
+static BOOL has_origin;
 
-static const volatile TouchInput *open_input(void) {
+static void *map_shared(const wchar_t *name, DWORD size, BOOL writable) {
     wchar_t path[MAX_PATH];
     DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (!length || length == MAX_PATH) return NULL;
     wchar_t *file = wcsrchr(path, L'\\');
-    if (!file || (size_t)(file - path) + 1 + _countof(L".th08-touch") > MAX_PATH) return NULL;
-    wcscpy(file + 1, L".th08-touch");
+    if (!file || (size_t)(file - path) + 1 + wcslen(name) >= MAX_PATH) return NULL;
+    wcscpy(file + 1, name);
 
-    HANDLE shared = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    HANDLE shared = CreateFileW(path, GENERIC_READ | (writable ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE,
                                 NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (shared == INVALID_HANDLE_VALUE) return NULL;
     HANDLE mapping = NULL;
-    if (GetFileSize(shared, NULL) == sizeof(TouchInput)) {
-        mapping = CreateFileMappingW(shared, NULL, PAGE_READONLY, 0, sizeof(TouchInput), NULL);
+    if (GetFileSize(shared, NULL) == size) {
+        mapping = CreateFileMappingW(shared, NULL, writable ? PAGE_READWRITE : PAGE_READONLY, 0, size, NULL);
     }
     CloseHandle(shared);
     if (!mapping) return NULL;
-    const volatile TouchInput *view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(TouchInput));
+    void *view = MapViewOfFile(mapping, writable ? FILE_MAP_WRITE : FILE_MAP_READ, 0, 0, size);
     CloseHandle(mapping);
     return view;
 }
 
-static BOOL sample(TouchInput *packet) {
-    if (!input) {
-        DWORD now = GetTickCount();
-        if (next_open && (LONG)(now - next_open) < 0) return FALSE;
-        next_open = now + 250;
-        input = open_input();
-        if (!input) return FALSE;
+static BOOL time_to_retry(DWORD *next_open) {
+    DWORD now = GetTickCount();
+    if (*next_open && (LONG)(now - *next_open) < 0) return FALSE;
+    *next_open = now + 250;
+    return TRUE;
+}
+
+static void publish_stage_frame(BOOL live) {
+    if (!stage && time_to_retry(&next_stage_open)) {
+        stage = map_shared(L".th08-stage", sizeof(uint32_t), TRUE);
     }
+    if (stage) {
+        uint32_t frame = *stage;
+        *stage = !live ? 0 : frame == UINT32_MAX ? 1 : frame + 1;
+    }
+}
+
+static BOOL sample(TouchInput *packet) {
+    if (!input && time_to_retry(&next_input_open)) {
+        input = map_shared(L".th08-touch", sizeof(TouchPacket), FALSE);
+    }
+    if (!input) return FALSE;
 
     uint32_t first = input->sequence;
     if (first & 1) return FALSE;
     MemoryBarrier();
-    packet->magic = input->magic;
-    packet->gesture = input->gesture;
-    packet->active = input->active;
-    packet->x = input->x;
-    packet->y = input->y;
+    *packet = input->motion;
     MemoryBarrier();
-    return first == input->sequence && packet->magic == TOUCH_MAGIC;
+    return first == input->sequence &&
+           (packet->magic == TOUCH_MAGIC || packet->magic == TOUCH_RELEASE_MAGIC || packet->magic == TOUCH_DRAIN_MAGIC);
 }
 
 __attribute__((used, noinline)) static void apply_drag(uint8_t *player) {
+    if (player != GAME_PLAYER) return;
+
+    uint8_t *replay = REPLAY_MANAGER;
+    BOOL live = (!replay || *(const int *)(replay + 0x10) != 1) && !*(const uint8_t *)0x0160f534u;
+    publish_stage_frame(live);
+
     TouchInput packet;
-    if (player != GAME_PLAYER || !sample(&packet)) return;
-    if (!packet.active || !isfinite(packet.x) || !isfinite(packet.y)) {
-        was_active = FALSE;
+    if (!sample(&packet)) return;
+    BOOL motion = packet.active || packet.magic != TOUCH_MAGIC;
+    if (!motion || !isfinite(packet.x) || !isfinite(packet.y)) {
+        has_origin = FALSE;
+        pending_x = pending_y = 0.0f;
         return;
     }
 
-    BOOL same_gesture = was_active && last_gesture == packet.gesture;
-    float dx = packet.x - (same_gesture ? last_x : 0.0f);
-    float dy = packet.y - (same_gesture ? last_y : 0.0f);
-    was_active = TRUE;
-    last_gesture = packet.gesture;
+    BOOL same_epoch = has_origin && last_epoch == packet.epoch;
+    if (!same_epoch) pending_x = pending_y = 0.0f;
+    pending_x += packet.x - (same_epoch ? last_x : 0.0f);
+    pending_y += packet.y - (same_epoch ? last_y : 0.0f);
+    has_origin = TRUE;
+    last_epoch = packet.epoch;
     last_x = packet.x;
     last_y = packet.y;
 
-    uint8_t *replay = REPLAY_MANAGER;
-    if ((replay && *(int *)(replay + 0x10) == 1) || player[0] == 1 || player[0] == 2) return;
-
-    BOOL focused = player[3] != 0;
-    const uint8_t *speed = *(const uint8_t **)(player + (focused ? 0xe2a78 : 0xe2a74));
-    if (!speed) return;
-    float limit = *(const float *)(speed + (focused ? 0x28 : 0x24));
-    if (!isfinite(limit) || limit <= 0.0f) return;
-    float magnitude = sqrtf(dx * dx + dy * dy);
-    if (magnitude > limit) {
-        float ratio = limit / magnitude;
-        dx *= ratio;
-        dy *= ratio;
+    if (!live || player[0] == 1 || player[0] == 2) {
+        pending_x = pending_y = 0.0f;
+        return;
     }
 
+    float magnitude = hypotf(pending_x, pending_y);
+    if (magnitude == 0.0f) return;
+
+    const uint8_t *normal = *(const uint8_t **)(player + 0xe2a74);
+    float speed = normal ? *(const float *)(normal + 0x24) : 0.0f;
+    float focus_ratio = 1.0f;
+    if (player[3] && isfinite(speed) && speed > 0.0f) {
+        const uint8_t *focused = *(const uint8_t **)(player + 0xe2a78);
+        focus_ratio = focused ? *(const float *)(focused + 0x28) / speed : 0.0f;
+    }
+    if (!isfinite(magnitude) || !isfinite(speed) || speed <= 0.0f || !isfinite(focus_ratio) || focus_ratio <= 0.0f) {
+        pending_x = pending_y = 0.0f;
+        return;
+    }
+
+    // Spend one frame of screen-relative travel. Focus changes the world distance, not the amount spent.
+    float scale = magnitude > speed ? speed / magnitude : 1.0f;
+    float dx = pending_x * scale;
+    float dy = pending_y * scale;
+    pending_x -= dx;
+    pending_y -= dy;
+
     // The following stock instructions integrate velocity and clamp the player to the field.
-    *(float *)(player + 0x3f8) = dx;
-    *(float *)(player + 0x3fc) = dy;
+    *(float *)(player + 0x3f8) = dx * focus_ratio * *(const float *)(player + 0x404);
+    *(float *)(player + 0x3fc) = dy * focus_ratio * *(const float *)(player + 0x408);
 }
 
 __attribute__((naked)) static void movement_adapter(void) {
