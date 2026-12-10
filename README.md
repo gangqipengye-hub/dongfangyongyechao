@@ -6,9 +6,14 @@
 
 1. 从发布页安装 `TH08-Touch.apk`。
 2. 在手机的 `Download/TH08-Windows/` 放入你现有的 `th08.exe`、`th08.dat`、`thbgm.dat`，以及发布页的 `dinput8.dll`。也可以复制原版 `th08.cfg`、`score.dat` 和 `replay/`。
-3. 首次启动时允许访问 Downloads，等待 Windows 运行环境初始化。打开侧栏，选择 **启动永夜抄**。
+3. 启用 120 FPS 时，把本项目发布版的 `touhou_hfr.ini` 和 Touhou HFR v0.13-test 提供的 `touhou_hfr.dll` 放到同一个游戏目录。本项目提供的 `dinput8.dll` 负责触控和加载 HFR。 [Touhou HFR v0.13-test](https://github.com/vittorioromeo/th12_hfr/releases/tag/v0.13-test)
+4. 首次启动时允许访问 Downloads，等待 Windows 运行环境初始化。打开侧栏，选择 **启动永夜抄**。
 
 APK 沿用 Winlator 的 `com.winlator` 包名和运行时目录，并使用本地构建签名。装有其他 Winlator 构建的设备可能遇到签名冲突。
+
+## 120 Hz 与 120 FPS
+
+应用会为支持的屏幕请求 120 Hz，并处理触摸屏实时派发的拖动事件。Touhou HFR 将游戏的渲染目标设为 120 FPS，在 60 Hz 的关卡更新间绘制过渡画面。屏幕刷新率和触控采样频率受手机系统与硬件控制。游戏目录中的 `touhou_hfr.log` 会记录实测的 `presents/s` 和 `ticks/s`。
 
 ## 操作
 
@@ -19,7 +24,7 @@ APK 沿用 Winlator 的 `com.winlator` 包名和运行时目录，并使用本�
 
 已有回放使用原版输入播放。原版 `.rpy` 的移动记录是数字方向位，使用全方向触控新录的回放可能出现轨迹不同步。
 
-更新时，请安装新版 APK，并用同一发布版的 `dinput8.dll` 更新游戏文件夹里的输入适配器。
+更新时，请安装新版 APK，并将同一发布版的 `dinput8.dll` 和 `touhou_hfr.ini` 放进游戏文件夹。
 
 ## 构建
 

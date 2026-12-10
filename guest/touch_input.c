@@ -13,6 +13,7 @@
 #define TOUCH_DRAIN_MAGIC 0x38445443u
 #define GAME_BASE ((HMODULE)0x00400000u)
 #define MOVE_SITE ((uint8_t*)0x0044ba8bu)
+#define D3D8_FACTORY_SLOT ((D3D8Factory volatile *)0x004b4278u)
 #define GAME_PLAYER ((uint8_t*)0x017d5ef8u)
 #define REPLAY_MANAGER (*(uint8_t* volatile*)0x018b8a28u)
 
@@ -42,14 +43,18 @@ static float pending_x;
 static float pending_y;
 static BOOL has_origin;
 
+static BOOL game_file(wchar_t path[MAX_PATH], const wchar_t *name) {
+    DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (!length || length == MAX_PATH) return FALSE;
+    wchar_t *file = wcsrchr(path, L'\\');
+    if (!file || (size_t)(file - path) + 1 + wcslen(name) >= MAX_PATH) return FALSE;
+    wcscpy(file + 1, name);
+    return TRUE;
+}
+
 static void *map_shared(const wchar_t *name, DWORD size, BOOL writable) {
     wchar_t path[MAX_PATH];
-    DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
-    if (!length || length == MAX_PATH) return NULL;
-    wchar_t *file = wcsrchr(path, L'\\');
-    if (!file || (size_t)(file - path) + 1 + wcslen(name) >= MAX_PATH) return NULL;
-    wcscpy(file + 1, name);
-
+    if (!game_file(path, name)) return NULL;
     HANDLE shared = CreateFileW(path, GENERIC_READ | (writable ? GENERIC_WRITE : 0), FILE_SHARE_READ | FILE_SHARE_WRITE,
                                 NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (shared == INVALID_HANDLE_VALUE) return NULL;
@@ -176,15 +181,18 @@ __attribute__((naked)) static void movement_adapter(void) {
     );
 }
 
-static void install_movement_adapter(void) {
+static BOOL is_supported_game(void) {
     const uint8_t original[] = {0x8b, 0x4d, 0x80, 0x81, 0xc1, 0xb4, 0x02, 0x00, 0x00};
-    if (GetModuleHandleW(NULL) != GAME_BASE) return;
+    if (GetModuleHandleW(NULL) != GAME_BASE) return FALSE;
     const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)GAME_BASE;
     const IMAGE_NT_HEADERS32 *image = (const IMAGE_NT_HEADERS32 *)((const uint8_t *)dos + dos->e_lfanew);
-    if (image->OptionalHeader.SizeOfImage < 0x014b8a2cu) return;
-    if (memcmp(MOVE_SITE, original, sizeof original)) return;
+    return image->OptionalHeader.SizeOfImage >= 0x014b8a2cu && !memcmp(MOVE_SITE, original, sizeof original);
+}
 
-    uint8_t jump[sizeof original] = {0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90};
+static void install_movement_adapter(void) {
+    if (!is_supported_game()) return;
+
+    uint8_t jump[] = {0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90};
     uint32_t relative = (uint32_t)(uintptr_t)movement_adapter - (uint32_t)(uintptr_t)(MOVE_SITE + 5);
     memcpy(jump + 1, &relative, sizeof relative);
     DWORD previous;
@@ -193,6 +201,45 @@ static void install_movement_adapter(void) {
     FlushInstructionCache(GetCurrentProcess(), MOVE_SITE, sizeof jump);
     VirtualProtect(MOVE_SITE, sizeof jump, previous, &previous);
     OutputDebugStringA("TH08 touch: continuous movement adapter ready\n");
+}
+
+typedef void *(WINAPI *D3D8Factory)(UINT);
+static D3D8Factory system_d3d_factory;
+
+static BOOL set_d3d_factory(D3D8Factory factory) {
+    DWORD previous;
+    if (!VirtualProtect((void *)D3D8_FACTORY_SLOT, sizeof factory, PAGE_READWRITE, &previous)) return FALSE;
+    *D3D8_FACTORY_SLOT = factory;
+    VirtualProtect((void *)D3D8_FACTORY_SLOT, sizeof factory, previous, &previous);
+    return TRUE;
+}
+
+static void *WINAPI start_d3d8(UINT sdk_version) {
+    // HFR takes the game's D3D8 import, so restore the original before starting it.
+    if (!set_d3d_factory(system_d3d_factory)) return system_d3d_factory(sdk_version);
+    wchar_t path[MAX_PATH];
+    if (game_file(path, L"touhou_hfr.ini") && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES &&
+        game_file(path, L"touhou_hfr.dll")) {
+        HMODULE hfr = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!hfr) OutputDebugStringA("TH08 touch: Touhou HFR failed to load\n");
+    }
+    return (*D3D8_FACTORY_SLOT)(sdk_version);
+}
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH && is_supported_game()) {
+        // The game creates D3D8 before DirectInput. Defer LoadLibrary until the factory call.
+        const uint8_t thunk[] = {0xff, 0x25, 0x78, 0x42, 0x4b, 0x00};
+        wchar_t path[MAX_PATH];
+        if (!memcmp((const void *)0x00476cecu, thunk, sizeof thunk) &&
+            game_file(path, L"touhou_hfr.dll") && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+            system_d3d_factory = *D3D8_FACTORY_SLOT;
+            if (system_d3d_factory) set_d3d_factory(start_d3d8);
+        }
+        DisableThreadLibraryCalls(instance);
+    }
+    return TRUE;
 }
 
 typedef HRESULT (WINAPI *DirectInputFactory)(HINSTANCE, DWORD, REFIID, LPVOID *, LPUNKNOWN);

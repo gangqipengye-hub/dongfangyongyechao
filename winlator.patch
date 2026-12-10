@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index 5a2f248..7631355 100644
+index 5a2f248..1f769f2 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -8,8 +8,8 @@ android {
@@ -8,13 +8,13 @@ index 5a2f248..7631355 100644
          targetSdkVersion 28
 -        versionCode 33
 -        versionName "11.2"
-+        versionCode 35
-+        versionName "0.1.2"
++        versionCode 36
++        versionName "0.1.3"
      }
  
      buildTypes {
 diff --git a/app/src/main/java/com/winlator/MainActivity.java b/app/src/main/java/com/winlator/MainActivity.java
-index dd126b1..460bbd3 100644
+index dd126b1..bbbcdc8 100644
 --- a/app/src/main/java/com/winlator/MainActivity.java
 +++ b/app/src/main/java/com/winlator/MainActivity.java
 @@ -10,6 +10,7 @@ import android.content.res.Configuration;
@@ -70,7 +70,7 @@ index dd126b1..460bbd3 100644
              case R.id.menu_item_shortcuts:
                  preferences.edit().putBoolean("show_shortcuts_first", true).apply();
                  showFragment(new ShortcutsFragment());
-@@ -207,6 +225,77 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
+@@ -207,6 +225,81 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
          return true;
      }
  
@@ -138,6 +138,10 @@ index dd126b1..460bbd3 100644
 +    }
 +
 +    private void launchTouhou(Container container, File executable) {
++        File game = executable.getParentFile();
++        if (!new File(game, "touhou_hfr.dll").isFile() || !new File(game, "touhou_hfr.ini").isFile()) {
++            Toast.makeText(this, R.string.th08_hfr_missing, Toast.LENGTH_LONG).show();
++        }
 +        Intent intent = new Intent(this, XServerDisplayActivity.class);
 +        intent.putExtra("container_id", container.id);
 +        intent.putExtra("exec_path", executable.getAbsolutePath());
@@ -148,7 +152,7 @@ index dd126b1..460bbd3 100644
      public void showFragment(Fragment fragment) {
          FragmentManager fragmentManager = getSupportFragmentManager();
          fragmentManager.beginTransaction()
-@@ -216,4 +305,4 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
+@@ -216,4 +309,4 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
          drawerLayout.closeDrawer(GravityCompat.START);
          currentFragment = fragment;
      }
@@ -156,10 +160,20 @@ index dd126b1..460bbd3 100644
 \ No newline at end of file
 +}
 diff --git a/app/src/main/java/com/winlator/XServerDisplayActivity.java b/app/src/main/java/com/winlator/XServerDisplayActivity.java
-index 18acd68..a574a14 100644
+index 18acd68..5b15b07 100644
 --- a/app/src/main/java/com/winlator/XServerDisplayActivity.java
 +++ b/app/src/main/java/com/winlator/XServerDisplayActivity.java
-@@ -72,6 +72,8 @@ import com.winlator.widget.FrameRating;
+@@ -8,7 +8,9 @@ import android.content.Context;
+ import android.content.Intent;
+ import android.content.SharedPreferences;
+ import android.content.res.Configuration;
++import android.os.Build;
+ import android.os.Bundle;
++import android.view.Display;
+ import android.view.KeyEvent;
+ import android.view.Menu;
+ import android.view.MenuItem;
+@@ -72,6 +74,8 @@ import com.winlator.widget.FrameRating;
  import com.winlator.widget.InputControlsView;
  import com.winlator.widget.MagnifierView;
  import com.winlator.widget.TouchpadView;
@@ -168,15 +182,37 @@ index 18acd68..a574a14 100644
  import com.winlator.widget.XServerView;
  import com.winlator.winhandler.TaskManagerDialog;
  import com.winlator.winhandler.WinHandler;
-@@ -106,6 +108,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -103,9 +107,12 @@ import java.util.Iterator;
+ import java.util.concurrent.Executors;
+ 
+ public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
++    private static final int TH08_TARGET_FPS = 120;
      private XServerView xServerView;
      private InputControlsView inputControlsView;
      private TouchpadView touchpadView;
 +    private TouhouTouchView touhouTouchView;
++    private boolean th08Touch;
      private XEnvironment environment;
      private DrawerLayout drawerLayout;
      private Container container;
-@@ -296,6 +299,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -141,6 +148,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+     public void onCreate(Bundle savedInstanceState) {
+         AppUtils.setActivityTheme(this);
+         super.onCreate(savedInstanceState);
++        th08Touch = getIntent().getBooleanExtra("th08_touch", false);
+         AppUtils.hideSystemUI(this);
+         AppUtils.keepScreenOn(this);
+         setContentView(R.layout.xserver_display_activity);
+@@ -233,7 +241,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+         preloaderDialog.show(R.string.starting_up);
+ 
+         inputControlsManager = new InputControlsManager(this);
+-        xServer = new XServer(this, screenInfo);
++        xServer = th08Touch ? new XServer(this, screenInfo, TH08_TARGET_FPS) : new XServer(this, screenInfo);
+         xServer.setWinHandler(winHandler);
+         final boolean[] flags = {false, shortcut != null || getIntent().hasExtra("exec_path")};
+         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
+@@ -296,6 +304,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      @Override
      public void onWindowFocusChanged(boolean hasFocus) {
          super.onWindowFocusChanged(hasFocus);
@@ -184,7 +220,7 @@ index 18acd68..a574a14 100644
  
          if (hasFocus) {
              if (capturePointerOnExternalMouse) {
-@@ -325,6 +329,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -325,6 +334,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
  
      @Override
      public void onPause() {
@@ -192,7 +228,7 @@ index 18acd68..a574a14 100644
          ForegroundService.onPauseSession(this);
          super.onPause();
          if (environment != null && !isInPictureInPictureMode()) {
-@@ -351,6 +356,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -351,6 +361,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      public void onBackPressed() {
          if (environment != null) {
              if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
@@ -200,11 +236,19 @@ index 18acd68..a574a14 100644
                  drawerLayout.openDrawer(GravityCompat.START);
              }
              else drawerLayout.closeDrawers();
-@@ -627,6 +633,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -582,6 +593,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+     private void setupUI() {
+         FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
+         xServerView = new XServerView(this, xServer);
++        if (th08Touch) requestTh08RefreshRate();
+         final GLRenderer renderer = xServerView.getRenderer();
+         renderer.setCursorVisible(false);
+         renderer.setCursorColor(preferences.getInt("cursor_color", 0xffffff));
+@@ -627,10 +639,52 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
              }
          }
  
-+        if (getIntent().getBooleanExtra("th08_touch", false)) {
++        if (th08Touch) {
 +            File gameDirectory = new File(getIntent().getStringExtra("exec_path")).getParentFile();
 +            try {
 +                TouhouMotionFile motion = new TouhouMotionFile(gameDirectory);
@@ -221,6 +265,38 @@ index 18acd68..a574a14 100644
          if (MainActivity.DEBUG_MODE) rootView.addView(AppUtils.createDebugMsgTextView(this));
          AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
      }
+ 
++    private void requestTh08RefreshRate() {
++        Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? getDisplay()
++                : getWindowManager().getDefaultDisplay();
++        if (display == null) return;
++
++        Display.Mode current = display.getMode();
++        Display.Mode preferred = null;
++        float nearestDifference = 0.5f; // Include fractional rates such as 119.88 Hz.
++        for (Display.Mode mode : display.getSupportedModes()) {
++            if (mode.getPhysicalWidth() != current.getPhysicalWidth()
++                    || mode.getPhysicalHeight() != current.getPhysicalHeight()) continue;
++            float difference = Math.abs(mode.getRefreshRate() - TH08_TARGET_FPS);
++            if (difference < nearestDifference) {
++                preferred = mode;
++                nearestDifference = difference;
++            }
++        }
++        if (preferred == null) return;
++
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++            xServerView.setPreferredFrameRate(preferred.getRefreshRate());
++        } else {
++            android.view.WindowManager.LayoutParams attributes = getWindow().getAttributes();
++            attributes.preferredDisplayModeId = preferred.getModeId();
++            getWindow().setAttributes(attributes);
++        }
++    }
++
+     private void showInputControlsDialog() {
+         final ContentDialog dialog = new ContentDialog(this, R.layout.input_controls_dialog);
+         dialog.setTitle(R.string.input_controls);
 diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java b/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java
 new file mode 100644
 index 0000000..59145d4
@@ -493,10 +569,10 @@ index 0000000..cd475f3
 +}
 diff --git a/app/src/main/java/com/winlator/widget/TouhouTouchView.java b/app/src/main/java/com/winlator/widget/TouhouTouchView.java
 new file mode 100644
-index 0000000..aff1f2d
+index 0000000..e007387
 --- /dev/null
 +++ b/app/src/main/java/com/winlator/widget/TouhouTouchView.java
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,240 @@
 +package com.winlator.widget;
 +
 +import android.content.Context;
@@ -505,6 +581,7 @@ index 0000000..aff1f2d
 +import android.graphics.Paint;
 +import android.graphics.RectF;
 +import android.os.SystemClock;
++import android.view.InputDevice;
 +import android.view.MotionEvent;
 +import android.view.View;
 +import android.view.ViewConfiguration;
@@ -517,7 +594,7 @@ index 0000000..aff1f2d
 +public final class TouhouTouchView extends View {
 +    private static final int NO_POINTER = -1;
 +    private static final int LONG_PRESS_MS = 600;
-+    private static final int TICK_MS = 16;
++    private static final int IDLE_TICK_MS = 32;
 +    private final TouhouTouchControls controls;
 +    private final TouhouMotionFile motion;
 +    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -592,12 +669,21 @@ index 0000000..aff1f2d
 +            cancelInput();
 +            return true;
 +        }
++        if (action == MotionEvent.ACTION_DOWN && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
++            requestUnbufferedDispatch(event);
++        }
++        long now = SystemClock.uptimeMillis();
++        syncStage(now);
++        if (action == MotionEvent.ACTION_MOVE) {
++            movePointers(event, now);
++            scheduleTick();
++            return true;
++        }
++
 +        int index = event.getActionIndex();
 +        int id = event.getPointerId(index);
 +        float x = event.getX(index);
 +        float y = event.getY(index);
-+        long now = SystemClock.uptimeMillis();
-+        syncStage(now);
 +        switch (action) {
 +            case MotionEvent.ACTION_DOWN:
 +            case MotionEvent.ACTION_POINTER_DOWN:
@@ -615,18 +701,6 @@ index 0000000..aff1f2d
 +                    }
 +                } else {
 +                    controls.down(id, x * inputScale, y * inputScale);
-+                }
-+                break;
-+            case MotionEvent.ACTION_MOVE:
-+                for (int i = 0; i < event.getPointerCount(); i++) {
-+                    int pointer = event.getPointerId(i);
-+                    float nextX = event.getX(i);
-+                    float nextY = event.getY(i);
-+                    if (pointer == escapePointer && !escape.contains(nextX, nextY)) {
-+                        removeCallbacks(longEscape);
-+                        escapePointer = NO_POINTER;
-+                    }
-+                    controls.move(pointer, nextX * inputScale, nextY * inputScale, now);
 +                }
 +                break;
 +            case MotionEvent.ACTION_UP:
@@ -651,9 +725,39 @@ index 0000000..aff1f2d
 +            default:
 +                return true;
 +        }
-+        if (action != MotionEvent.ACTION_MOVE) invalidate();
++        invalidate();
 +        scheduleTick();
 +        return true;
++    }
++
++    private void movePointers(MotionEvent event, long now) {
++        boolean playing = controls.isPlaying();
++        // Gameplay drag is cumulative, but menu gestures and leaving Esc depend on the path.
++        if (!playing || escapePointer != NO_POINTER) {
++            for (int sample = 0; sample < event.getHistorySize(); sample++) {
++                for (int i = 0; i < event.getPointerCount(); i++) {
++                    int pointer = event.getPointerId(i);
++                    float x = event.getHistoricalX(i, sample);
++                    float y = event.getHistoricalY(i, sample);
++                    cancelEscapeIfOutside(pointer, x, y);
++                    if (!playing) controls.move(pointer, x * inputScale, y * inputScale, now);
++                }
++            }
++        }
++        for (int i = 0; i < event.getPointerCount(); i++) {
++            int pointer = event.getPointerId(i);
++            float x = event.getX(i);
++            float y = event.getY(i);
++            cancelEscapeIfOutside(pointer, x, y);
++            controls.move(pointer, x * inputScale, y * inputScale, now);
++        }
++    }
++
++    private void cancelEscapeIfOutside(int pointer, float x, float y) {
++        if (pointer == escapePointer && !escape.contains(x, y)) {
++            removeCallbacks(longEscape);
++            escapePointer = NO_POINTER;
++        }
 +    }
 +
 +    public void cancelInput() {
@@ -694,7 +798,8 @@ index 0000000..aff1f2d
 +    private void scheduleTick() {
 +        if (tickPending || !isAttachedToWindow() || !hasWindowFocus()) return;
 +        tickPending = true;
-+        postDelayed(tick, controls.needsTick() ? TICK_MS : 2 * TICK_MS);
++        if (controls.isPlaying() || controls.needsTick()) postOnAnimation(tick);
++        else postDelayed(tick, IDLE_TICK_MS);
 +    }
 +
 +    private void drawButton(Canvas canvas, RectF bounds, String label, boolean active) {
@@ -708,6 +813,165 @@ index 0000000..aff1f2d
 +        return value * getResources().getDisplayMetrics().density;
 +    }
 +}
+diff --git a/app/src/main/java/com/winlator/widget/XServerView.java b/app/src/main/java/com/winlator/widget/XServerView.java
+index b651bc1..e05f299 100644
+--- a/app/src/main/java/com/winlator/widget/XServerView.java
++++ b/app/src/main/java/com/winlator/widget/XServerView.java
+@@ -3,6 +3,10 @@ package com.winlator.widget;
+ import android.annotation.SuppressLint;
+ import android.content.Context;
+ import android.opengl.GLSurfaceView;
++import android.os.Build;
++import android.util.Log;
++import android.view.Surface;
++import android.view.SurfaceHolder;
+ import android.view.ViewGroup;
+ import android.widget.FrameLayout;
+ 
+@@ -12,6 +16,7 @@ import com.winlator.xserver.XServer;
+ @SuppressLint("ViewConstructor")
+ public class XServerView extends GLSurfaceView {
+     private final GLRenderer renderer;
++    private float preferredFrameRate;
+ 
+     public XServerView(Context context, XServer xServer) {
+         super(context);
+@@ -27,4 +32,24 @@ public class XServerView extends GLSurfaceView {
+     public GLRenderer getRenderer() {
+         return renderer;
+     }
++
++    public void setPreferredFrameRate(float frameRate) {
++        preferredFrameRate = frameRate;
++        applyPreferredFrameRate(getHolder().getSurface());
++    }
++
++    @Override
++    public void surfaceCreated(SurfaceHolder holder) {
++        super.surfaceCreated(holder);
++        applyPreferredFrameRate(holder.getSurface());
++    }
++
++    private void applyPreferredFrameRate(Surface surface) {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || preferredFrameRate <= 0f || !surface.isValid()) return;
++        try {
++            surface.setFrameRate(preferredFrameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
++        } catch (IllegalArgumentException | IllegalStateException error) {
++            Log.w("XServerView", "Unable to request the game surface frame rate", error);
++        }
++    }
+ }
+diff --git a/app/src/main/java/com/winlator/xserver/XServer.java b/app/src/main/java/com/winlator/xserver/XServer.java
+index 9682b45..332de2c 100644
+--- a/app/src/main/java/com/winlator/xserver/XServer.java
++++ b/app/src/main/java/com/winlator/xserver/XServer.java
+@@ -48,6 +48,10 @@ public class XServer {
+     private boolean relativeMouseMovement = false;
+ 
+     public XServer(XServerDisplayActivity activity, ScreenInfo screenInfo) {
++        this(activity, screenInfo, 60);
++    }
++
++    public XServer(XServerDisplayActivity activity, ScreenInfo screenInfo, int presentRefreshRateHz) {
+         this.activity = activity;
+         this.screenInfo = screenInfo;
+         cursorLocker = ENABLE_CURSOR_LOCKER ? new CursorLocker(this) : null;
+@@ -62,7 +66,7 @@ public class XServer {
+         grabManager = new GrabManager(this);
+ 
+         DesktopHelper.attachTo(this);
+-        extensions = setupExtensions();
++        extensions = setupExtensions(presentRefreshRateHz);
+     }
+ 
+     public boolean isRelativeMouseMovement() {
+@@ -195,13 +199,13 @@ public class XServer {
+         }
+     }
+ 
+-    private Extension[] setupExtensions() {
++    private Extension[] setupExtensions(int presentRefreshRateHz) {
+         byte opcode = Extension.START_MAJOR_OPCODE;
+         Extension[] extensions = new Extension[]{
+             new BigReqExtension(this, opcode--),
+             new MITSHMExtension(this, opcode--),
+             new DRI3Extension(this, opcode--),
+-            new PresentExtension(this, opcode--),
++            new PresentExtension(this, opcode--, presentRefreshRateHz),
+             new SyncExtension(this, opcode--),
+             new XComposite(this, opcode--),
+             new GLXExtension(this, opcode--),
+diff --git a/app/src/main/java/com/winlator/xserver/extensions/PresentExtension.java b/app/src/main/java/com/winlator/xserver/extensions/PresentExtension.java
+index 720e30e..69b4f79 100644
+--- a/app/src/main/java/com/winlator/xserver/extensions/PresentExtension.java
++++ b/app/src/main/java/com/winlator/xserver/extensions/PresentExtension.java
+@@ -40,6 +40,7 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
+     public enum CompleteMode {COPY, FLIP, SKIP}
+     private static final byte FLAG_WINDOW_DESTROYED = (1<<0);
+     private final SparseArray<PresentEvent> events = new SparseArray<>();
++    private final long frameIntervalNanos;
+     private SyncExtension syncExtension;
+     private long eglContextPtr;
+     private ScheduledExecutorService idleNotifyScheduler;
+@@ -57,8 +58,9 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
+         private Bitmask mask;
+     }
+ 
+-    public PresentExtension(XServer xServer, byte majorOpcode) {
++    public PresentExtension(XServer xServer, byte majorOpcode, int refreshRateHz) {
+         super(xServer, majorOpcode);
++        frameIntervalNanos = frameIntervalNanos(refreshRateHz);
+         xServer.windowManager.addOnWindowModificationListener(this);
+         xServer.windowManager.addOnResourceLifecycleListener(this);
+     }
+@@ -102,14 +104,29 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
+         }
+     }
+ 
++    static long frameIntervalNanos(int refreshRateHz) {
++        long nanosPerSecond = TimeUnit.SECONDS.toNanos(1);
++        if (refreshRateHz <= 0 || refreshRateHz > nanosPerSecond) {
++            throw new IllegalArgumentException("Invalid refresh rate " + refreshRateHz);
++        }
++        return nanosPerSecond / refreshRateHz;
++    }
++
++    static long nextIdleTimeNanos(long now, long lastIdleTime, long frameIntervalNanos) {
++        long previous = now - lastIdleTime >= frameIntervalNanos ? now : lastIdleTime;
++        return previous + frameIntervalNanos;
++    }
++
++    static long mediaStreamCounter(long now, long frameIntervalNanos) {
++        return Math.floorDiv(now, frameIntervalNanos);
++    }
++
+     private void sendIdleNotifyScheduled(final Window window, final Pixmap pixmap, final int serial, final int idleFence) {
+-        final long frameTime = 1000000000L / 60;
+         long now = System.nanoTime();
+ 
+-        long lastIdleTime = (long)window.getTag("lastIdleTime", now);
+-        lastIdleTime = lastIdleTime <= (now - frameTime) ? now + frameTime : lastIdleTime + frameTime;
+-        long delayNanos = lastIdleTime - now;
+-        window.setTag("lastIdleTime", lastIdleTime);
++        long nextIdleTime = nextIdleTimeNanos(now, (long)window.getTag("lastIdleTime", now), frameIntervalNanos);
++        long delayNanos = nextIdleTime - now;
++        window.setTag("lastIdleTime", nextIdleTime);
+ 
+         if (idleNotifyScheduler == null) idleNotifyScheduler = Executors.newSingleThreadScheduledExecutor();
+         idleNotifyScheduler.schedule(() -> sendIdleNotify(window, pixmap, serial, idleFence), delayNanos, TimeUnit.NANOSECONDS);
+@@ -172,9 +189,9 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
+         Drawable content = window.getContent();
+         if (pixmap != null && content.visual.depth != pixmap.drawable.visual.depth) throw new BadMatch();
+ 
+-        final int frameTime = 1000000 / 60;
+-        long ust = System.nanoTime() / 1000L;
+-        long msc = ust / frameTime;
++        long now = System.nanoTime();
++        long ust = TimeUnit.NANOSECONDS.toMicros(now);
++        long msc = mediaStreamCounter(now, frameIntervalNanos);
+ 
+         synchronized (content.renderLock) {
+             sendCompleteNotify(window, serial, CompleteKind.PIXMAP, CompleteMode.COPY, ust, msc);
 diff --git a/app/src/main/res/menu/main_menu.xml b/app/src/main/res/menu/main_menu.xml
 index 40a7b19..6b440cb 100644
 --- a/app/src/main/res/menu/main_menu.xml
@@ -727,10 +991,10 @@ index 40a7b19..6b440cb 100644
 \ No newline at end of file
 +</menu>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 7470b18..90cfd6b 100644
+index 7470b18..ced2aa7 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1,6 +1,14 @@
+@@ -1,6 +1,15 @@
  <?xml version="1.0" encoding="utf-8"?>
  <resources>
 -    <string name="app_name">Winlator</string>
@@ -743,6 +1007,7 @@ index 7470b18..90cfd6b 100644
 +    <string name="th08_missing_file">Download/TH08-Windows 缺少 %1$s</string>
 +    <string name="th08_container_error">创建永夜抄运行环境失败</string>
 +    <string name="th08_channel_error">无法打开触控输入文件，请检查游戏目录的写入权限</string>
++    <string name="th08_hfr_missing">缺少高帧补丁。放入 touhou_hfr.dll 和 touhou_hfr.ini 可启用 120 FPS。</string>
      <string name="run">Run</string>
      <string name="edit">Edit</string>
      <string name="remove">Remove</string>
@@ -892,5 +1157,42 @@ index 0000000..b856c63
 +        assertTrue(controls.isPlaying());
 +        assertTrue(controls.updateStageFrame(0, 280));
 +        assertFalse(controls.isPlaying());
++    }
++}
+diff --git a/app/src/test/java/com/winlator/xserver/extensions/PresentExtensionTest.java b/app/src/test/java/com/winlator/xserver/extensions/PresentExtensionTest.java
+new file mode 100644
+index 0000000..e422fd5
+--- /dev/null
++++ b/app/src/test/java/com/winlator/xserver/extensions/PresentExtensionTest.java
+@@ -0,0 +1,31 @@
++package com.winlator.xserver.extensions;
++
++import org.junit.Test;
++
++import static org.junit.Assert.assertEquals;
++
++public class PresentExtensionTest {
++    @Test
++    public void mediaStreamCounterMatchesConfiguredRate() {
++        long sixtyHzPeriod = PresentExtension.frameIntervalNanos(60);
++        long oneTwentyHzPeriod = PresentExtension.frameIntervalNanos(120);
++
++        assertEquals(16_666_666L, sixtyHzPeriod);
++        assertEquals(8_333_333L, oneTwentyHzPeriod);
++        assertEquals(0L, PresentExtension.mediaStreamCounter(oneTwentyHzPeriod - 1L, oneTwentyHzPeriod));
++        assertEquals(1L, PresentExtension.mediaStreamCounter(oneTwentyHzPeriod, oneTwentyHzPeriod));
++        assertEquals(0L, PresentExtension.mediaStreamCounter(oneTwentyHzPeriod, sixtyHzPeriod));
++    }
++
++    @Test
++    public void queuedIdleNotificationsStayOnThe120HzCadence() {
++        long period = PresentExtension.frameIntervalNanos(120);
++        long now = 1_000_000_000L;
++        long first = PresentExtension.nextIdleTimeNanos(now, now, period);
++
++        assertEquals(now + period, first);
++        assertEquals(now + 2L * period, PresentExtension.nextIdleTimeNanos(first - 1L, first, period));
++        assertEquals(now + 2L * period, PresentExtension.nextIdleTimeNanos(first + 1L, first, period));
++        assertEquals(now + 3L * period, PresentExtension.nextIdleTimeNanos(now + 2L * period, first, period));
 +    }
 +}

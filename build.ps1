@@ -40,4 +40,5 @@ try {
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 & $NativeCompiler -shared -O2 -Wall -Wextra '-Wl,--kill-at' -o (Join-Path $dist 'dinput8.dll') (Join-Path $PSScriptRoot 'guest\touch_input.c')
 if ($LASTEXITCODE) { throw 'Windows input adapter build failed' }
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'guest\touhou_hfr.ini') -Destination $dist
 Copy-Item -LiteralPath (Join-Path $source 'app\build\outputs\apk\debug\app-debug.apk') -Destination (Join-Path $dist 'TH08-Touch.apk')
