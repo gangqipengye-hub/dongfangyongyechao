@@ -26,4 +26,4 @@ APK 沿用 Winlator 的 `com.winlator` 包名和运行时目录，并使用本�
 .\build.ps1 -NativeCompiler 'C:\mingw32\bin\i686-w64-mingw32-gcc.exe'
 ```
 
-`winlator.patch` 适用于脚本固定的 Winlator 11.2 源码版本。`guest/touch_input.c` 构建同进程输入适配器。成品写入 `dist/`，游戏程序、数据和玩家存档由各自的本地副本提供。[Winlator 源码](https://github.com/brunodev85/winlator-app/tree/f8a211ce7fd776de9a2642b45d166016876eaa86) · [触控参考](https://minadukitouka.github.io/touka-touhou-droid/)
+`winlator.patch` 适用于脚本固定的 Winlator 11.2 源码版本。构建脚本复用已下载的源码，每版补丁使用独立的工作目录。`guest/touch_input.c` 构建同进程输入适配器。成品写入 `dist/`，游戏程序、数据和玩家存档由各自的本地副本提供。[Winlator 源码](https://github.com/brunodev85/winlator-app/tree/f8a211ce7fd776de9a2642b45d166016876eaa86) · [触控参考](https://minadukitouka.github.io/touka-touhou-droid/)

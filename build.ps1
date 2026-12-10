@@ -6,18 +6,27 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $upstreamCommit = 'f8a211ce7fd776de9a2642b45d166016876eaa86'
-$source = Join-Path $PSScriptRoot '.build\winlator-app'
+$upstream = Join-Path $PSScriptRoot '.build\winlator-app'
 $patch = Join-Path $PSScriptRoot 'winlator.patch'
 $dist = Join-Path $PSScriptRoot 'dist'
+$patchHash = (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash.Substring(0, 12).ToLowerInvariant()
+$source = Join-Path $PSScriptRoot ".build\winlator-$patchHash"
 
-if (!(Test-Path -LiteralPath (Join-Path $source '.git') -PathType Container)) {
-    New-Item -ItemType Directory -Path $source -Force | Out-Null
-    git -C $source init
+if (!(Test-Path -LiteralPath (Join-Path $upstream '.git') -PathType Container)) {
+    New-Item -ItemType Directory -Path $upstream -Force | Out-Null
+    git -C $upstream init
     if ($LASTEXITCODE) { throw 'Git initialization failed' }
-    git -C $source fetch --depth 1 https://github.com/brunodev85/winlator-app.git $upstreamCommit
+}
+
+git -C $upstream cat-file -e "$upstreamCommit^{commit}" 2>$null
+if ($LASTEXITCODE) {
+    git -C $upstream fetch --depth 1 https://github.com/brunodev85/winlator-app.git $upstreamCommit
     if ($LASTEXITCODE) { throw 'Fetching Winlator failed' }
-    git -C $source checkout --detach FETCH_HEAD
-    if ($LASTEXITCODE) { throw 'Checking out Winlator failed' }
+}
+
+if (!(Test-Path -LiteralPath (Join-Path $source '.git') -PathType Leaf)) {
+    git -C $upstream worktree add --detach $source $upstreamCommit
+    if ($LASTEXITCODE) { throw 'Creating a Winlator worktree failed' }
 }
 
 if ((git -C $source rev-parse HEAD) -ne $upstreamCommit) { throw 'Unexpected Winlator checkout' }
