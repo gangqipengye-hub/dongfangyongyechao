@@ -26,6 +26,25 @@ APK 沿用 Winlator 的 `com.winlator` 包名和运行时目录，并使用本�
 
 从 v0.1.5 更新到 v0.1.6 时，只需安装新版 APK。若仍使用 v0.1.4 的游戏目录，请同时替换发布包中的 `dinput8.dll` 以取消触控移速上限。
 
+## 实体手柄
+
+本分支在 v0.1.6 的触控基础上加了手柄输入。打开 **启动永夜抄** 后才接管手柄，其他 Winlator 会话保持原有行为。要在游戏里使用这些功能，需要从本分支构建并安装 `TH08-Touch.apk`。已有 v0.1.6 用户可以保留 Windows 目录和 DLL。
+
+在 Android 里配对蓝牙手柄或通过 USB / OTG 接入，长按右侧 **Esc** 打开侧栏，选择 **永夜抄手柄设置**。选通用设置或具体手柄，点动作旁的 **录入**，按下实体键或扳机，再点 **确定**。占用中的键会和当前动作交换，也可以在下拉列表里手选。**跟随通用** 需要点确定才生效。
+
+| 动作 | 默认手柄输入 | 发送给游戏 |
+| --- | --- | --- |
+| 移动、菜单选择 | 左摇杆或十字键 | 八方向键盘输入 |
+| 射击、确认 | A / × | 按住 Z |
+| 低速 | LB / L1 | 按住左 Shift |
+| Bomb、返回 | B / ○ | 点按 X |
+| 暂停 | Start / Options | 点按 Esc |
+
+- 标识仅作位置参考。通用手柄可录入 Button 1–16，支持 LT / RT、L2 / R2 的按键和模拟轴。设备须由 Android 识别为实体手柄或摇杆。
+- 默认左摇杆死区 20%，可调至 5%–60%。回中阈值为设定值的 80%，同时尊重硬件死区。手柄单独保存键位和死区，Android 报告相同描述符的设备共享设置。蓝牙和 USB 可能有不同描述符。
+- 战斗中手指按下触控板就临时接管移动，抬手后恢复仍按住的手柄方向。最后一段相对位移仍可被游戏读取。方向键优先于摇杆，同轴反向输入抵消。暂停前按住的动作须松开或回中后再按。
+- 独立的 **TH08 手柄检测** 可以先试键、查看触控累计位移、复制最近的输入记录。它不运行游戏，设置与 Winlator 分开保存。详见[构建与验收](docs/gamepad-validation.md)。
+
 ## 构建
 
 准备 JDK 17、Android SDK 35、NDK `24.0.8215888`、CMake `3.22.1` 和 32 位 MinGW-w64，然后在 Windows PowerShell 运行下面的命令。
@@ -33,5 +52,7 @@ APK 沿用 Winlator 的 `com.winlator` 包名和运行时目录，并使用本�
 ```powershell
 .\build.ps1 -NativeCompiler 'C:\mingw32\bin\i686-w64-mingw32-gcc.exe'
 ```
+
+已有 v0.1.6 的 Windows 文件时，可用 `.\build.ps1 -AndroidOnly` 只构建移植版 APK。独立手柄检测用 `.\build.ps1 -PadCheckOnly`。构建脚本按补丁哈希创建工作目录并复用已下载的 Winlator 源码。
 
 `winlator.patch` 适用于脚本固定的 Winlator 11.2 源码版本。`guest/touch_input.c` 构建同进程输入适配器。成品写入 `dist/`，游戏程序、数据和玩家存档由各自的本地副本提供。[Winlator 源码](https://github.com/brunodev85/winlator-app/tree/f8a211ce7fd776de9a2642b45d166016876eaa86) · [触控参考](https://minadukitouka.github.io/touka-touhou-droid/)

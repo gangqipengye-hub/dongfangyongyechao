@@ -160,7 +160,7 @@ index dd126b1..bbbcdc8 100644
 \ No newline at end of file
 +}
 diff --git a/app/src/main/java/com/winlator/XServerDisplayActivity.java b/app/src/main/java/com/winlator/XServerDisplayActivity.java
-index 18acd68..eeb1016 100644
+index 18acd68..8b3bc09 100644
 --- a/app/src/main/java/com/winlator/XServerDisplayActivity.java
 +++ b/app/src/main/java/com/winlator/XServerDisplayActivity.java
 @@ -8,7 +8,10 @@ import android.content.Context;
@@ -182,15 +182,16 @@ index 18acd68..eeb1016 100644
  import android.widget.Spinner;
  
  import androidx.annotation.NonNull;
-@@ -65,6 +69,7 @@ import com.winlator.core.WineUtils;
+@@ -65,6 +69,8 @@ import com.winlator.core.WineUtils;
  import com.winlator.inputcontrols.ControlsProfile;
  import com.winlator.inputcontrols.ExternalController;
  import com.winlator.inputcontrols.InputControlsManager;
++import com.winlator.inputcontrols.TouhouGamepad;
 +import com.winlator.inputcontrols.TouhouMotionFile;
  import com.winlator.math.Mathf;
  import com.winlator.renderer.GLRenderer;
  import com.winlator.services.ForegroundService;
-@@ -72,6 +77,7 @@ import com.winlator.widget.FrameRating;
+@@ -72,6 +78,7 @@ import com.winlator.widget.FrameRating;
  import com.winlator.widget.InputControlsView;
  import com.winlator.widget.MagnifierView;
  import com.winlator.widget.TouchpadView;
@@ -198,7 +199,7 @@ index 18acd68..eeb1016 100644
  import com.winlator.widget.XServerView;
  import com.winlator.winhandler.TaskManagerDialog;
  import com.winlator.winhandler.WinHandler;
-@@ -103,9 +109,12 @@ import java.util.Iterator;
+@@ -103,9 +110,13 @@ import java.util.Iterator;
  import java.util.concurrent.Executors;
  
  public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
@@ -207,11 +208,12 @@ index 18acd68..eeb1016 100644
      private InputControlsView inputControlsView;
      private TouchpadView touchpadView;
 +    private TouhouTouchView touhouTouchView;
++    private TouhouGamepad touhouGamepad;
 +    private boolean th08Touch;
      private XEnvironment environment;
      private DrawerLayout drawerLayout;
      private Container container;
-@@ -141,6 +150,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -141,6 +152,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      public void onCreate(Bundle savedInstanceState) {
          AppUtils.setActivityTheme(this);
          super.onCreate(savedInstanceState);
@@ -219,7 +221,15 @@ index 18acd68..eeb1016 100644
          AppUtils.hideSystemUI(this);
          AppUtils.keepScreenOn(this);
          setContentView(R.layout.xserver_display_activity);
-@@ -233,7 +243,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -161,6 +173,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+         if (enableLogs) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
+         Menu menu = navigationView.getMenu();
+         menu.findItem(R.id.menu_item_logs).setVisible(enableLogs);
++        menu.findItem(R.id.menu_item_th08_gamepad).setVisible(th08Touch);
+         navigationView.setNavigationItemSelectedListener(this);
+
+         rootFS = RootFS.find(this);
+@@ -233,7 +246,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
          preloaderDialog.show(R.string.starting_up);
  
          inputControlsManager = new InputControlsManager(this);
@@ -228,39 +238,65 @@ index 18acd68..eeb1016 100644
          xServer.setWinHandler(winHandler);
          final boolean[] flags = {false, shortcut != null || getIntent().hasExtra("exec_path")};
          xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
-@@ -296,6 +306,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -296,6 +309,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      @Override
      public void onWindowFocusChanged(boolean hasFocus) {
          super.onWindowFocusChanged(hasFocus);
-+        if (!hasFocus && touhouTouchView != null) touhouTouchView.cancelInput();
++        if (!hasFocus) cancelTouhouInput();
  
          if (hasFocus) {
              if (capturePointerOnExternalMouse) {
-@@ -325,6 +336,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -316,6 +330,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+     @Override
+     public void onResume() {
+         super.onResume();
++        if (touhouGamepad != null) touhouGamepad.resume();
+         if (environment != null) {
+             xServerView.onResume();
+             environment.onResume();
+@@ -325,6 +340,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
  
      @Override
      public void onPause() {
++        if (touhouGamepad != null) touhouGamepad.stop();
 +        if (touhouTouchView != null) touhouTouchView.cancelInput();
          ForegroundService.onPauseSession(this);
          super.onPause();
          if (environment != null && !isInPictureInPictureMode()) {
-@@ -337,6 +349,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -337,10 +354,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
          super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
          ForegroundService.setPipMode(isInPictureInPictureMode);
++        if (isInPictureInPictureMode) cancelTouhouInput();
 +        if (touhouTouchView != null) touhouTouchView.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
      }
  
      @Override
-@@ -351,6 +364,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+     protected void onDestroy() {
++        if (touhouGamepad != null) touhouGamepad.stop();
+         winHandler.stop();
+         if (environment != null) environment.stopEnvironmentComponents();
+         ForegroundService.stopSession(this);
+@@ -351,6 +371,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      public void onBackPressed() {
          if (environment != null) {
              if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
-+                if (touhouTouchView != null) touhouTouchView.cancelInput();
++                cancelTouhouInput();
                  drawerLayout.openDrawer(GravityCompat.START);
              }
              else drawerLayout.closeDrawers();
-@@ -383,7 +397,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -369,6 +390,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+                 showInputControlsDialog();
+                 drawerLayout.closeDrawers();
+                 break;
++            case R.id.menu_item_th08_gamepad:
++                drawerLayout.closeDrawers();
++                if (touhouGamepad != null) touhouGamepad.showSettings(this);
++                break;
+             case R.id.menu_item_toggle_fullscreen:
+                 renderer.toggleFullscreen();
+                 drawerLayout.closeDrawers();
+@@ -383,7 +408,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                  break;
              case R.id.menu_item_magnifier:
                  if (magnifierView == null) {
@@ -269,7 +305,7 @@ index 18acd68..eeb1016 100644
                      magnifierView = new MagnifierView(this);
                      magnifierView.setZoomButtonCallback((value) -> {
                          renderer.setMagnifierZoom(Mathf.clamp(renderer.getMagnifierZoom() + value, 1.0f, 3.0f));
-@@ -582,6 +596,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -582,6 +607,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      private void setupUI() {
          FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
          xServerView = new XServerView(this, xServer);
@@ -277,17 +313,29 @@ index 18acd68..eeb1016 100644
          final GLRenderer renderer = xServerView.getRenderer();
          renderer.setCursorVisible(false);
          renderer.setCursorColor(preferences.getInt("cursor_color", 0xffffff));
-@@ -589,6 +604,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -589,6 +615,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
          renderer.setForceWindowsFullscreen(shortcut != null && shortcut.getExtra("forceFullscreen", "0").equals("1"));
  
          xServer.setRenderer(renderer);
-+        if (th08Touch) rootView = setupTouhouTrackpad(rootView);
++        if (th08Touch) {
++            touhouGamepad = new TouhouGamepad(this, (key, pressed) -> {
++                if (pressed) xServer.injectKeyPress(key);
++                else xServer.injectKeyRelease(key);
++            });
++            rootView = setupTouhouTrackpad(rootView);
++        }
          rootView.addView(xServerView);
  
          globalCursorSpeed = preferences.getFloat("cursor_speed", 1.0f);
-@@ -599,6 +615,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -597,8 +630,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+         touchpadView.setSensitivity(globalCursorSpeed);
+         touchpadView.setMoveCursorToTouchpoint(preferences.getBoolean("move_cursor_to_touchpoint", false));
          touchpadView.setFourFingersTapCallback(() -> {
-             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.openDrawer(GravityCompat.START);
+-            if (!drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.openDrawer(GravityCompat.START);
++            if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
++                cancelTouhouInput();
++                drawerLayout.openDrawer(GravityCompat.START);
++            }
          });
 +        if (touhouTouchView != null) {
 +            touchpadView.setOnTouchListener((view, event) -> event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN));
@@ -295,7 +343,7 @@ index 18acd68..eeb1016 100644
          rootView.addView(touchpadView);
  
          inputControlsView = new InputControlsView(this);
-@@ -631,6 +650,62 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -631,6 +670,62 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
          AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
      }
  
@@ -311,7 +359,7 @@ index 18acd68..eeb1016 100644
 +            return rootView;
 +        }
 +
-+        TouhouTouchView trackpad = new TouhouTouchView(this, xServer, motion, this::onBackPressed);
++        TouhouTouchView trackpad = new TouhouTouchView(this, touhouGamepad.input, motion, this::onBackPressed);
 +        touhouTouchView = trackpad;
 +        xServerView.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
 +                trackpad.setGameViewportSize(right - left, bottom - top));
@@ -358,6 +406,554 @@ index 18acd68..eeb1016 100644
      private void showInputControlsDialog() {
          final ContentDialog dialog = new ContentDialog(this, R.layout.input_controls_dialog);
          dialog.setTitle(R.string.input_controls);
+@@ -790,13 +885,24 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+         dialog.show();
+     }
+
++    private void cancelTouhouInput() {
++        if (touhouGamepad != null) touhouGamepad.cancel();
++        if (touhouTouchView != null) touhouTouchView.cancelInput();
++    }
++
++    private boolean touhouInputActive() {
++        return hasWindowFocus() && !isInPictureInPictureMode() && !drawerLayout.isDrawerVisible(GravityCompat.START);
++    }
++
+     @Override
+     public boolean dispatchGenericMotionEvent(MotionEvent event) {
++        if (touhouGamepad != null && touhouGamepad.motion(event, touhouInputActive())) return true;
+         return !winHandler.onGenericMotionEvent(event) && !touchpadView.onExternalMouseEvent(event) && super.dispatchGenericMotionEvent(event);
+     }
+
+     @Override
+     public boolean dispatchKeyEvent(KeyEvent event) {
++        if (touhouGamepad != null && touhouGamepad.key(event, touhouInputActive())) return true;
+         return (!inputControlsView.onKeyEvent(event) && !winHandler.onKeyEvent(event) && xServer.keyboard.onKeyEvent(event)) ||
+                (!ExternalController.isGameController(event.getDevice()) && super.dispatchKeyEvent(event));
+     }
+diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouGamepad.java b/app/src/main/java/com/winlator/inputcontrols/TouhouGamepad.java
+new file mode 100644
+index 0000000..633f776
+--- /dev/null
++++ b/app/src/main/java/com/winlator/inputcontrols/TouhouGamepad.java
+@@ -0,0 +1,245 @@
++package com.winlator.inputcontrols;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.hardware.input.InputManager;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.SystemClock;
++import android.view.InputDevice;
++import android.view.KeyEvent;
++import android.view.MotionEvent;
++
++import java.nio.charset.StandardCharsets;
++import java.util.UUID;
++
++import static android.view.KeyEvent.*;
++import static android.view.MotionEvent.*;
++import static com.winlator.inputcontrols.TouhouInput.*;
++
++/** Handles physical Android gamepads exclusively in the TH08 session, before Wine forwarding. */
++public final class TouhouGamepad implements InputManager.InputDeviceListener {
++    private final Handler handler = new Handler(Looper.getMainLooper());
++    private final InputManager manager;
++    private final SharedPreferences prefs;
++    public final TouhouInput input;
++    private Profile common;
++    private boolean resumed;
++    private long scheduled = Long.MAX_VALUE;
++    private final Runnable expire = this::expire;
++
++    public TouhouGamepad(Context context, TouhouTouchControls.KeySink output) {
++        manager = context.getSystemService(InputManager.class);
++        prefs = context.getSharedPreferences("th08_gamepad_v1", Context.MODE_PRIVATE);
++        common = read("", Profile.defaults());
++        input = new TouhouInput(output, common);
++    }
++
++    static String descriptor(InputDevice device) {
++        String key = device.getDescriptor();
++        return key == null ? "" : key;
++    }
++
++    private static String prefix(String descriptor) {
++        // Retain the v1 unprefixed keys. Never store the controller name or its raw descriptor.
++        return descriptor.isEmpty() ? "" : "pad_" + UUID.nameUUIDFromBytes(
++                descriptor.getBytes(StandardCharsets.UTF_8)) + "_";
++    }
++
++    private Profile read(String prefix, Profile fallback) {
++        try {
++            if (prefix.isEmpty()) {
++                return new Profile(prefs.getInt("zone", fallback.zone), prefs.getInt("shot", fallback.shot),
++                        prefs.getInt("focus", fallback.focus), prefs.getInt("bomb", fallback.bomb),
++                        prefs.getInt("pause", fallback.pause));
++            }
++            if (!prefs.contains(prefix + "zone")) return fallback;
++            // A missing field must not splice together two controllers' actions.
++            return new Profile(prefs.getInt(prefix + "zone", -1), prefs.getInt(prefix + "shot", -1),
++                    prefs.getInt(prefix + "focus", -1), prefs.getInt(prefix + "bomb", -1),
++                    prefs.getInt(prefix + "pause", -1));
++        } catch (IllegalArgumentException | ClassCastException invalid) {
++            return fallback;
++        }
++    }
++
++    Profile profileFor(String device) {
++        return device.isEmpty() ? common : read(prefix(device), common);
++    }
++
++    public void showSettings(Context context) {
++        cancel();
++        TouhouPadDialog.choose(context, this);
++    }
++
++    void saveProfile(String device, Profile next) {
++        String p = prefix(device);
++        SharedPreferences.Editor edit = prefs.edit();
++        if (next == null) {
++            if (device.isEmpty()) throw new IllegalArgumentException("Missing common mapping");
++            edit.remove(p + "zone").remove(p + "shot").remove(p + "focus")
++                    .remove(p + "bomb").remove(p + "pause");
++        } else {
++            edit.putInt(p + "zone", next.zone).putInt(p + "shot", next.shot)
++                    .putInt(p + "focus", next.focus).putInt(p + "bomb", next.bomb)
++                    .putInt(p + "pause", next.pause);
++            if (device.isEmpty()) common = next;
++        }
++        edit.apply();
++        input.configure(common);
++        schedule();
++    }
++
++    private void attach(int id, InputDevice device) {
++        String descriptor = descriptor(device);
++        if (!input.attached(id, descriptor)) {
++            input.attach(id, descriptor, profileFor(descriptor));
++            schedule();
++        }
++    }
++
++    public void resume() {
++        if (resumed) return;
++        resumed = true;
++        manager.registerInputDeviceListener(this, handler);
++    }
++
++    public void stop() {
++        if (resumed) manager.unregisterInputDeviceListener(this);
++        resumed = false;
++        cancel();
++    }
++
++    public void cancel() {
++        input.clearPads();
++        schedule();
++    }
++
++    @Override public void onInputDeviceAdded(int id) { /* Learn state from the first event. */ }
++    @Override public void onInputDeviceChanged(int id) { onInputDeviceRemoved(id); }
++    @Override public void onInputDeviceRemoved(int id) {
++        input.disconnect(id);
++        schedule();
++    }
++
++    static int buttonIndex(int code) {
++        int index = ExternalController.getButtonIdxByKeyCode(code);
++        if (index >= 0) return index;
++        if (code >= KEYCODE_BUTTON_1 && code <= KEYCODE_BUTTON_16) return 12 + code - KEYCODE_BUTTON_1;
++        if (code == KEYCODE_BUTTON_C) return 28;
++        if (code == KEYCODE_BUTTON_Z) return 29;
++        if (code == KEYCODE_DPAD_CENTER) return 30;
++        return -1;
++    }
++
++    static int directionFlag(int code) {
++        switch (code) {
++            case KEYCODE_DPAD_UP: return UP;
++            case KEYCODE_DPAD_RIGHT: return RIGHT;
++            case KEYCODE_DPAD_DOWN: return DOWN;
++            case KEYCODE_DPAD_LEFT: return LEFT;
++            case KEYCODE_DPAD_UP_LEFT: return UP_LEFT;
++            case KEYCODE_DPAD_UP_RIGHT: return UP_RIGHT;
++            case KEYCODE_DPAD_DOWN_LEFT: return DOWN_LEFT;
++            case KEYCODE_DPAD_DOWN_RIGHT: return DOWN_RIGHT;
++            default: return 0;
++        }
++    }
++
++    public boolean key(KeyEvent event, boolean active) {
++        int button = buttonIndex(event.getKeyCode());
++        int direction = directionFlag(event.getKeyCode());
++        if (button < 0 && direction == 0) return false;
++        InputDevice device = event.getDevice();
++        if (device == null && (event.isFromSource(InputDevice.SOURCE_GAMEPAD)
++                || event.isFromSource(InputDevice.SOURCE_JOYSTICK))) {
++            onInputDeviceRemoved(event.getDeviceId());
++            return true;
++        }
++        if (!ExternalController.isGameController(device)) return false;
++        if (!resumed || !active) {
++            cancel();
++            return true;
++        }
++        int action = event.getAction();
++        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return true;
++        boolean down = action == KeyEvent.ACTION_DOWN && !event.isCanceled();
++        if (down && event.getRepeatCount() != 0) return true;
++        attach(event.getDeviceId(), device);
++        if (direction != 0) input.direction(event.getDeviceId(), direction, down);
++        else {
++            input.button(event.getDeviceId(), button, down, SystemClock.uptimeMillis());
++            schedule();
++        }
++        return true;
++    }
++
++    static boolean joystick(MotionEvent event) {
++        if (event.getActionMasked() == MotionEvent.ACTION_CANCEL)
++            return event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.isFromSource(InputDevice.SOURCE_GAMEPAD);
++        return ExternalController.isJoystickDevice(event)
++                || (event.isFromSource(InputDevice.SOURCE_GAMEPAD) && event.getActionMasked() == MotionEvent.ACTION_MOVE);
++    }
++
++    private static float value(MotionEvent event, int axis, int sample) {
++        float v = sample < 0 ? event.getAxisValue(axis) : event.getHistoricalAxisValue(axis, sample);
++        return Float.isFinite(v) ? v : 0f;
++    }
++
++    static float axis(InputDevice device, MotionEvent event, int axis) {
++        return axis(device, event, axis, -1);
++    }
++
++    private static float axis(InputDevice device, MotionEvent event, int axis, int sample) {
++        // As in ExternalController, honor hardware flat. Keep a single device snapshot
++        // throughout the event in case it is unplugged. Some drivers omit the range.
++        InputDevice.MotionRange range = device.getMotionRange(axis, event.getSource());
++        float value = value(event, axis, sample);
++        return range != null && Math.abs(value) <= range.getFlat() ? 0 : value;
++    }
++
++    static float trigger(MotionEvent event, int normal, int alias, int sample) {
++        return Math.max(value(event, normal, sample), value(event, alias, sample));
++    }
++
++    private void sample(InputDevice device, MotionEvent event, int pos, long now) {
++        input.motion(event.getDeviceId(), axis(device, event, AXIS_X, pos), axis(device, event, AXIS_Y, pos),
++                value(event, AXIS_HAT_X, pos), value(event, AXIS_HAT_Y, pos),
++                trigger(event, AXIS_LTRIGGER, AXIS_BRAKE, pos), trigger(event, AXIS_RTRIGGER, AXIS_GAS, pos), now);
++    }
++
++    public boolean motion(MotionEvent event, boolean active) {
++        if (!joystick(event)) return false;
++        InputDevice device = event.getDevice();
++        if (device != null && !ExternalController.isGameController(device)) return false;
++        if (device == null || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
++            onInputDeviceRemoved(event.getDeviceId());
++            return true;
++        }
++        if (!resumed || !active) {
++            cancel();
++            return true;
++        }
++        attach(event.getDeviceId(), device);
++        // A short trigger press can begin and end inside one Android MOVE batch.
++        long now = SystemClock.uptimeMillis();
++        for (int i = 0; i < event.getHistorySize(); i++) sample(device, event, i, now);
++        sample(device, event, -1, now);
++        schedule();
++        return true;
++    }
++
++    private void expire() {
++        scheduled = Long.MAX_VALUE;
++        input.tick(SystemClock.uptimeMillis());
++        schedule();
++    }
++
++    private void schedule() {
++        long next = input.nextExpiry();
++        if (next == scheduled) return;
++        handler.removeCallbacks(expire);
++        scheduled = next;
++        if (next != Long.MAX_VALUE) handler.postAtTime(expire, next);
++    }
++}
+diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouInput.java b/app/src/main/java/com/winlator/inputcontrols/TouhouInput.java
+new file mode 100644
+index 0000000..bbfdee5
+--- /dev/null
++++ b/app/src/main/java/com/winlator/inputcontrols/TouhouInput.java
+@@ -0,0 +1,266 @@
++package com.winlator.inputcontrols;
++
++import com.winlator.xserver.XKeycode;
++
++import java.util.HashMap;
++import java.util.Map;
++
++import static com.winlator.inputcontrols.ExternalController.*;
++import static com.winlator.xserver.XKeycode.*;
++
++/** Single writer for the touch panel and physical controllers. All calls run on the UI thread. */
++public final class TouhouInput implements TouhouTouchControls.KeySink {
++    static final int UP = 1, RIGHT = 2, DOWN = 4, LEFT = 8;
++    static final int UP_LEFT = 16, UP_RIGHT = 32, DOWN_LEFT = 64, DOWN_RIGHT = 128;
++    private static final int DIRECTIONS = UP | RIGHT | DOWN | LEFT;
++    private static final int SHOT = 16, FOCUS = 32, BOMB = 64, PAUSE = 128;
++    private static final XKeycode[] KEYS = {
++            KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_LEFT, KEY_Z, KEY_SHIFT_L, KEY_X, KEY_ESC
++    };
++    static final int BUTTON_COUNT = 31;
++    static final int MIN_ZONE = 5, MAX_ZONE = 60;
++    private static final long TAP_MS = 60;
++
++    static final class Profile {
++        final int zone, shot, focus, bomb, pause;
++
++        Profile(int zone, int shot, int focus, int bomb, int pause) {
++            if (zone < MIN_ZONE || zone > MAX_ZONE) throw new IllegalArgumentException("Dead zone");
++            int assigned = 0;
++            for (int button : new int[]{shot, focus, bomb, pause}) {
++                if (button < 0 || button >= BUTTON_COUNT || (assigned & (1 << button)) != 0)
++                    throw new IllegalArgumentException("Invalid or duplicate button");
++                assigned |= 1 << button;
++            }
++            this.zone = zone;
++            this.shot = shot;
++            this.focus = focus;
++            this.bomb = bomb;
++            this.pause = pause;
++        }
++
++        // Capture can swap two actions in one step, without an invalid intermediate profile.
++        Profile remap(int action, int button) {
++            int[] buttons = {shot, focus, bomb, pause};
++            if (action < 0 || action >= buttons.length) throw new IllegalArgumentException("Unknown action");
++            for (int i = 0; i < buttons.length; i++) {
++                if (buttons[i] == button) buttons[i] = buttons[action];
++            }
++            buttons[action] = button;
++            return new Profile(zone, buttons[0], buttons[1], buttons[2], buttons[3]);
++        }
++
++        boolean sameAs(Profile other) {
++            return zone == other.zone && shot == other.shot && focus == other.focus
++                    && bomb == other.bomb && pause == other.pause;
++        }
++
++        static Profile defaults() {
++            return new Profile(20, IDX_BUTTON_A, IDX_BUTTON_L1, IDX_BUTTON_B, IDX_BUTTON_START);
++        }
++    }
++
++    private static final class Pad {
++        final String descriptor;
++        final Profile profile;
++        int buttons, triggers, arrows, hat, stick;
++        int blockedButtons;
++        boolean blockedMovement;
++        long bombUntil, pauseUntil;
++
++        Pad(String descriptor, Profile profile) {
++            this.descriptor = descriptor;
++            this.profile = profile;
++        }
++
++        int held() { return buttons | triggers; }
++
++        int dpad() {
++            // Single directions plus the four distinct Android diagonal keycodes.
++            int mask = (arrows & DIRECTIONS) | hat;
++            if ((arrows & UP_LEFT) != 0) mask |= UP | LEFT;
++            if ((arrows & UP_RIGHT) != 0) mask |= UP | RIGHT;
++            if ((arrows & DOWN_LEFT) != 0) mask |= DOWN | LEFT;
++            if ((arrows & DOWN_RIGHT) != 0) mask |= DOWN | RIGHT;
++            return mask;
++        }
++    }
++
++    private final Map<Integer, Pad> pads = new HashMap<>();
++    private final TouhouTouchControls.KeySink output;
++    private Profile fallback;
++    private int touch, sent;
++    private boolean dragging;
++    private Runnable onPadPause = () -> {};
++
++    TouhouInput(TouhouTouchControls.KeySink output, Profile profile) {
++        this.output = output;
++        this.fallback = profile;
++    }
++
++    public void pauseFromTouch(TouhouTouchControls controls, long now) {
++        // Stop the pad before escape() ends the drag, so a held direction cannot flicker on.
++        blockHeldControls();
++        controls.escape(now);
++    }
++
++    public void setOnPadPause(Runnable callback) {
++        onPadPause = callback;
++    }
++
++    @Override
++    public void onTrackpadContact(boolean active) {
++        if (dragging == active) return;
++        dragging = active;
++        sync();
++    }
++
++    @Override
++    public void setPressed(XKeycode key, boolean pressed) {
++        for (int i = 0; i < KEYS.length; i++) {
++            if (KEYS[i] != key) continue;
++            touch = pressed ? touch | (1 << i) : touch & ~(1 << i);
++            sync();
++            return;
++        }
++        throw new IllegalArgumentException("Unsupported touch key " + key);
++    }
++
++    boolean attached(int id, String descriptor) {
++        Pad pad = pads.get(id);
++        return pad != null && descriptor.equals(pad.descriptor);
++    }
++
++    void attach(int id, String descriptor, Profile profile) {
++        // Device IDs may be recycled before Android delivers the removal notification.
++        disconnect(id);
++        pads.put(id, new Pad(descriptor, profile));
++    }
++
++    private Pad pad(int id) {
++        return pads.computeIfAbsent(id, ignored -> new Pad("", fallback));
++    }
++
++    void direction(int id, int flag, boolean down) {
++        Pad p = pad(id);
++        p.arrows = down ? p.arrows | flag : p.arrows & ~flag;
++        sync();
++    }
++
++    void button(int id, int button, boolean down, long now) {
++        if (button < 0 || button >= BUTTON_COUNT) return;
++        Pad p = pad(id);
++        int before = p.held();
++        p.buttons = down ? p.buttons | (1 << button) : p.buttons & ~(1 << button);
++        updateButtons(p, before, now);
++    }
++
++    void motion(int id, float x, float y, float hatX, float hatY, float lt, float rt, long now) {
++        Pad p = pad(id);
++        int before = p.held();
++        p.stick = stick(x, y, p.stick != 0, p.profile.zone);
++        p.hat = (hatX <= -.5f ? LEFT : hatX >= .5f ? RIGHT : 0)
++                | (hatY <= -.5f ? UP : hatY >= .5f ? DOWN : 0);
++        p.triggers = trigger(lt, p.triggers, IDX_BUTTON_L2)
++                | trigger(rt, p.triggers, IDX_BUTTON_R2);
++        updateButtons(p, before, now);
++    }
++
++    private static int stick(float x, float y, boolean moving, int zone) {
++        if (!Float.isFinite(x) || !Float.isFinite(y)) return 0;
++        float radius = zone / 100f * (moving ? .8f : 1f);
++        if (x * x + y * y <= radius * radius) return 0;
++        // Eight keyboard sectors. tan(22.5 degrees) separates cardinal and diagonal movement.
++        float ax = Math.abs(x), ay = Math.abs(y);
++        int mask = ax > ay * .41421356f ? (x < 0 ? LEFT : RIGHT) : 0;
++        if (ay > ax * .41421356f) mask |= y < 0 ? UP : DOWN;
++        return mask;
++    }
++
++    static int trigger(float value, int previous, int index) {
++        int bit = 1 << index;
++        return value >= ((previous & bit) != 0 ? .4f : .6f) ? bit : 0;
++    }
++
++    private void updateButtons(Pad p, int before, long now) {
++        int rising = p.held() & ~before;
++        if ((rising & (1 << p.profile.bomb)) != 0) p.bombUntil = now + TAP_MS;
++        if ((rising & (1 << p.profile.pause)) != 0) {
++            blockHeldControls();
++            // The callback releases touch keys one at a time. Send Esc only after the last one.
++            onPadPause.run();
++            p.pauseUntil = now + TAP_MS;
++        }
++        sync();
++    }
++
++    private void blockHeldControls() {
++        // Do not scroll or confirm in the pause menu using already-held gameplay inputs.
++        for (Pad p : pads.values()) {
++            p.blockedButtons = p.held();
++            p.blockedMovement = (p.dpad() | p.stick) != 0;
++            p.bombUntil = 0;
++        }
++    }
++
++    long nextExpiry() {
++        long first = Long.MAX_VALUE;
++        for (Pad p : pads.values()) {
++            if (p.bombUntil != 0) first = Math.min(first, p.bombUntil);
++            if (p.pauseUntil != 0) first = Math.min(first, p.pauseUntil);
++        }
++        return first;
++    }
++
++    void tick(long now) {
++        for (Pad p : pads.values()) {
++            if (now >= p.bombUntil) p.bombUntil = 0;
++            if (now >= p.pauseUntil) p.pauseUntil = 0;
++        }
++        sync();
++    }
++
++    void disconnect(int id) {
++        if (pads.remove(id) != null) sync();
++    }
++
++    public void clearPads() {
++        pads.clear();
++        sync();
++    }
++
++    void configure(Profile profile) {
++        clearPads();
++        this.fallback = profile;
++    }
++
++    private void sync() {
++        int desired = touch, arrows = 0, sticks = 0;
++        for (Pad p : pads.values()) {
++            p.blockedButtons &= p.held();
++            int active = p.held() & ~p.blockedButtons;
++            if ((active & (1 << p.profile.shot)) != 0) desired |= SHOT;
++            if ((active & (1 << p.profile.focus)) != 0) desired |= FOCUS;
++            if (p.bombUntil != 0) desired |= BOMB;
++            if (p.pauseUntil != 0) desired |= PAUSE;
++            int dpad = p.dpad();
++            if ((dpad | p.stick) == 0) p.blockedMovement = false;
++            if (!p.blockedMovement) {
++                arrows |= dpad;
++                sticks |= p.stick;
++            }
++        }
++        if (!dragging && (touch & DIRECTIONS) == 0) desired |= arrows != 0 ? arrows : sticks;
++        if ((desired & (UP | DOWN)) == (UP | DOWN)) desired &= ~(UP | DOWN);
++        if ((desired & (LEFT | RIGHT)) == (LEFT | RIGHT)) desired &= ~(LEFT | RIGHT);
++        if (sent == desired) return;
++        emit(sent & ~desired, false);
++        emit(desired & ~sent, true);
++        sent = desired;
++    }
++
++    private void emit(int mask, boolean down) {
++        for (int i = 0; i < KEYS.length; i++)
++            if ((mask & (1 << i)) != 0) output.setPressed(KEYS[i], down);
++    }
++}
 diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java b/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java
 new file mode 100644
 index 0000000..8ab8219
@@ -426,12 +1022,267 @@ index 0000000..8ab8219
 +        }
 +    }
 +}
+diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouPadDialog.java b/app/src/main/java/com/winlator/inputcontrols/TouhouPadDialog.java
+new file mode 100644
+index 0000000..548431c
+--- /dev/null
++++ b/app/src/main/java/com/winlator/inputcontrols/TouhouPadDialog.java
+@@ -0,0 +1,249 @@
++package com.winlator.inputcontrols;
++
++import android.app.AlertDialog;
++import android.content.Context;
++import android.os.Bundle;
++import android.view.InputDevice;
++import android.view.KeyEvent;
++import android.view.MotionEvent;
++import android.view.View;
++import android.widget.ArrayAdapter;
++import android.widget.Button;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
++import android.widget.SeekBar;
++import android.widget.Spinner;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import com.winlator.R;
++import com.winlator.inputcontrols.TouhouInput.Profile;
++
++import java.util.ArrayList;
++import java.util.HashMap;
++
++import static android.view.MotionEvent.*;
++
++final class TouhouPadDialog extends AlertDialog {
++    private final String[] labels = new String[TouhouInput.BUTTON_COUNT];
++    private final SeekBar zone;
++    private final Spinner[] fields = new Spinner[4];
++    private final Button[] record = new Button[4];
++    private final TextView probe, percent;
++    private final String target;
++    private final TouhouGamepad bridge;
++    private final int gap;
++    private final HashMap<Integer, Integer> triggers = new HashMap<>();
++    private int deflection, listening = -1;
++
++    static void choose(Context context, TouhouGamepad bridge) {
++        ArrayList<String> keys = new ArrayList<>();
++        ArrayList<String> names = new ArrayList<>();
++        keys.add("");
++        names.add(context.getString(R.string.th08_pad_common));
++        for (int id : InputDevice.getDeviceIds()) {
++            InputDevice d = InputDevice.getDevice(id);
++            if (!ExternalController.isGameController(d)) continue;
++            String key = TouhouGamepad.descriptor(d);
++            if (keys.contains(key)) continue;
++            keys.add(key);
++            names.add(d.getName() + "  ·  #" + id);
++        }
++        if (keys.size() == 1) {
++            new TouhouPadDialog(context, bridge, "", names.get(0)).show();
++            return;
++        }
++        new AlertDialog.Builder(context).setTitle(R.string.th08_pad_scope)
++                .setItems(names.toArray(new String[0]), (dialog, index) ->
++                        new TouhouPadDialog(context, bridge, keys.get(index), names.get(index)).show())
++                .setNegativeButton(android.R.string.cancel, null).show();
++    }
++
++    private TouhouPadDialog(Context context, TouhouGamepad bridge, String target, String title) {
++        super(context);
++        this.bridge = bridge;
++        this.target = target;
++        context = getContext();
++        gap = Math.round(context.getResources().getDisplayMetrics().density * 8);
++        setTitle(title);
++        ScrollView scroll = new ScrollView(context);
++        LinearLayout form = new LinearLayout(context);
++        form.setOrientation(LinearLayout.VERTICAL);
++        form.setPadding(2 * gap, gap, 2 * gap, gap);
++        scroll.addView(form);
++        setView(scroll);
++        probe = new TextView(context);
++        probe.setText(R.string.th08_pad_probe);
++        probe.setMinLines(2);
++        form.addView(probe);
++        percent = new TextView(context);
++        form.addView(percent);
++        zone = new SeekBar(context);
++        zone.setMin(TouhouInput.MIN_ZONE);
++        zone.setMax(TouhouInput.MAX_ZONE);
++        zone.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
++            @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
++                updateMeter();
++            }
++            @Override public void onStartTrackingTouch(SeekBar bar) {}
++            @Override public void onStopTrackingTouch(SeekBar bar) {}
++        });
++        form.addView(zone, new LinearLayout.LayoutParams(-1, 6 * gap));
++        String[] standard = {"A / ×", "B / ○", "X / □", "Y / △", "LB / L1", "RB / R1",
++                "Select / Share", "Start / Options", "L3", "R3", "LT / L2", "RT / R2"};
++        System.arraycopy(standard, 0, labels, 0, standard.length);
++        for (int i = 0; i < 16; i++) labels[12 + i] = "Button " + (i + 1);
++        labels[28] = "C";
++        labels[29] = "Z";
++        labels[30] = "D-pad Center";
++        row(form, 0, R.string.th08_pad_shot);
++        row(form, 1, R.string.th08_focus);
++        row(form, 2, R.string.th08_pad_bomb);
++        row(form, 3, R.string.th08_pad_pause);
++        if (!target.isEmpty()) {
++            TextView note = new TextView(context);
++            note.setText(R.string.th08_pad_inherit);
++            form.addView(note);
++        }
++        populate(bridge.profileFor(target));
++        updateMeter();
++        setButton(BUTTON_POSITIVE, context.getString(android.R.string.ok), (OnClickListener)null);
++        setButton(BUTTON_NEGATIVE, context.getString(android.R.string.cancel), (dialog, which) -> dismiss());
++        setButton(BUTTON_NEUTRAL, context.getString(target.isEmpty()
++                ? R.string.th08_pad_reset : R.string.th08_pad_follow), (OnClickListener)null);
++    }
++
++    private void row(LinearLayout form, int index, int title) {
++        LinearLayout line = new LinearLayout(getContext());
++        line.setGravity(android.view.Gravity.CENTER_VERTICAL);
++        TextView label = new TextView(getContext());
++        label.setText(title);
++        line.addView(label, new LinearLayout.LayoutParams(0, -2, 2f));
++        Spinner field = fields[index] = new Spinner(getContext(), Spinner.MODE_DIALOG);
++        field.setId(View.generateViewId());
++        label.setLabelFor(field.getId());
++        field.setPrompt(label.getText());
++        ArrayAdapter<String> adapter = new ArrayAdapter<>(getContext(), android.R.layout.simple_spinner_item, labels);
++        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
++        field.setAdapter(adapter);
++        line.addView(field, new LinearLayout.LayoutParams(0, 6 * gap, 3f));
++        Button button = record[index] = new Button(getContext(), null, android.R.attr.borderlessButtonStyle);
++        button.setText(R.string.th08_pad_record);
++        button.setMinWidth(0);
++        button.setPadding(0, 0, 0, 0);
++        button.setContentDescription(label.getText() + " · " + button.getText());
++        button.setOnClickListener(v -> listen(listening == index ? -1 : index));
++        line.addView(button, new LinearLayout.LayoutParams(9 * gap, 6 * gap));
++        form.addView(line);
++    }
++
++    private void listen(int index) {
++        listening = index;
++        for (int i = 0; i < record.length; i++) {
++            record[i].setText(index == i ? R.string.th08_pad_wait : R.string.th08_pad_record);
++            fields[i].setEnabled(index < 0);
++        }
++        probe.setText(index < 0 ? R.string.th08_pad_probe : R.string.th08_pad_prompt);
++    }
++
++    private void updateMeter() {
++        percent.setText(getContext().getString(R.string.th08_pad_zone, zone.getProgress(), deflection));
++        zone.setContentDescription(percent.getText());
++    }
++
++    private void populate(Profile p) {
++        zone.setProgress(p.zone);
++        fields[0].setSelection(p.shot);
++        fields[1].setSelection(p.focus);
++        fields[2].setSelection(p.bomb);
++        fields[3].setSelection(p.pause);
++    }
++
++    private Profile selected() {
++        return new Profile(zone.getProgress(), fields[0].getSelectedItemPosition(),
++                fields[1].getSelectedItemPosition(), fields[2].getSelectedItemPosition(),
++                fields[3].getSelectedItemPosition());
++    }
++
++    private void detected(int button) {
++        if (listening >= 0) {
++            try {
++                populate(selected().remap(listening, button));
++            } catch (IllegalArgumentException duplicate) {
++                Toast.makeText(getContext(), R.string.th08_pad_duplicate, Toast.LENGTH_SHORT).show();
++            }
++            listen(-1);
++        }
++        probe.setText(getContext().getString(R.string.th08_pad_last, labels[button]));
++    }
++
++    @Override protected void onCreate(Bundle state) {
++        super.onCreate(state);
++        getButton(BUTTON_NEUTRAL).setOnClickListener(v -> {
++            listen(-1);
++            populate(target.isEmpty() ? Profile.defaults() : bridge.profileFor(""));
++        });
++        getButton(BUTTON_POSITIVE).setOnClickListener(v -> {
++            try {
++                Profile next = selected();
++                boolean inherit = !target.isEmpty() && next.sameAs(bridge.profileFor(""));
++                bridge.saveProfile(target, inherit ? null : next);
++                dismiss();
++            } catch (IllegalArgumentException duplicate) {
++                Toast.makeText(getContext(), R.string.th08_pad_duplicate, Toast.LENGTH_SHORT).show();
++            }
++        });
++    }
++
++    private boolean matches(InputDevice device) {
++        return target.isEmpty() || target.equals(TouhouGamepad.descriptor(device));
++    }
++
++    @Override public boolean dispatchKeyEvent(KeyEvent event) {
++        InputDevice device = event.getDevice();
++        int index = TouhouGamepad.buttonIndex(event.getKeyCode());
++        if (ExternalController.isGameController(device)) {
++            if (index >= 0) {
++                if (matches(device) && event.getAction() == KeyEvent.ACTION_DOWN
++                        && !event.isCanceled() && event.getRepeatCount() == 0) detected(index);
++                return true;
++            }
++            if (TouhouGamepad.directionFlag(event.getKeyCode()) != 0) return true;
++        }
++        return super.dispatchKeyEvent(event);
++    }
++
++    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
++        InputDevice device = event.getDevice();
++        if (!TouhouGamepad.joystick(event) || !ExternalController.isGameController(device))
++            return super.dispatchGenericMotionEvent(event);
++        if (!matches(device)) return true;
++        int id = event.getDeviceId();
++        if (event.getActionMasked() == ACTION_CANCEL) {
++            triggers.remove(id);
++            deflection = 0;
++            updateMeter();
++            return true;
++        }
++        float x = TouhouGamepad.axis(device, event, AXIS_X);
++        float y = TouhouGamepad.axis(device, event, AXIS_Y);
++        int position = Math.min(100, Math.round(100f * (float)Math.hypot(x, y)));
++        if (position != deflection) {
++            deflection = position;
++            updateMeter();
++        }
++        for (int i = 0; i < event.getHistorySize(); i++) checkTriggers(event, id, i);
++        checkTriggers(event, id, -1);
++        return true;
++    }
++
++    private void checkTriggers(MotionEvent event, int id, int sample) {
++        int previous = triggers.getOrDefault(id, 0);
++        int next = TouhouInput.trigger(TouhouGamepad.trigger(event, AXIS_LTRIGGER, AXIS_BRAKE, sample),
++                previous, ExternalController.IDX_BUTTON_L2)
++                | TouhouInput.trigger(TouhouGamepad.trigger(event, AXIS_RTRIGGER, AXIS_GAS, sample),
++                previous, ExternalController.IDX_BUTTON_R2);
++        if (previous != next) triggers.put(id, next);
++        if ((next & ~previous) != 0) detected(Integer.numberOfTrailingZeros(next & ~previous));
++    }
++}
 diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
 new file mode 100644
-index 0000000..06c94f7
+index 0000000..7daf225
 --- /dev/null
 +++ b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,203 @@
 +package com.winlator.inputcontrols;
 +
 +import com.winlator.xserver.XKeycode;
@@ -450,6 +1301,9 @@ index 0000000..06c94f7
 +
 +    public interface KeySink {
 +        void setPressed(XKeycode key, boolean pressed);
++
++        // Pointer lifetime is independent of the last unread motion packet.
++        default void onTrackpadContact(boolean active) {}
 +    }
 +
 +    public enum MotionState { IDLE, MOVEMENT }
@@ -528,6 +1382,7 @@ index 0000000..06c94f7
 +            menuBack = false;
 +            shootUntil = 0;
 +            if (playing) {
++                sink.onTrackpadContact(true);
 +                setPressed(XKeycode.KEY_Z, true);
 +            }
 +        } else if (secondaryPointer == NO_POINTER) {
@@ -569,6 +1424,7 @@ index 0000000..06c94f7
 +            if (playing) {
 +                // Keep the cumulative position readable across lifts until the guest samples it.
 +                shootUntil = now + SHOT_TAIL_MS;
++                sink.onTrackpadContact(false);
 +            } else if (menuBack || !menuMoved) {
 +                tap(menuBack ? XKeycode.KEY_X : XKeycode.KEY_Z, now);
 +            }
@@ -581,7 +1437,9 @@ index 0000000..06c94f7
 +    }
 +
 +    public void escape(long now) {
-+        setPlaying(false);
++        // A pending menu confirmation must not accompany Esc, even in menu mode.
++        if (playing) setPlaying(false);
++        else cancel();
 +        tap(XKeycode.KEY_ESC, now);
 +    }
 +
@@ -610,6 +1468,7 @@ index 0000000..06c94f7
 +        shootUntil = nextMenuStep = 0;
 +        dragX = dragY = 0f;
 +        motion.update(MotionState.IDLE, 0f, 0f);
++        sink.onTrackpadContact(false);
 +    }
 +
 +    private void tap(XKeycode key, long now) {
@@ -629,10 +1488,10 @@ index 0000000..06c94f7
 +}
 diff --git a/app/src/main/java/com/winlator/widget/TouhouTouchView.java b/app/src/main/java/com/winlator/widget/TouhouTouchView.java
 new file mode 100644
-index 0000000..5a8ec45
+index 0000000..c6991e8
 --- /dev/null
 +++ b/app/src/main/java/com/winlator/widget/TouhouTouchView.java
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,272 @@
 +package com.winlator.widget;
 +
 +import android.content.Context;
@@ -647,14 +1506,15 @@ index 0000000..5a8ec45
 +import android.view.ViewConfiguration;
 +
 +import com.winlator.R;
++import com.winlator.inputcontrols.TouhouInput;
 +import com.winlator.inputcontrols.TouhouMotionFile;
 +import com.winlator.inputcontrols.TouhouTouchControls;
-+import com.winlator.xserver.XServer;
 +
 +public final class TouhouTouchView extends View {
 +    private static final int NO_POINTER = -1;
 +    private static final int LONG_PRESS_MS = 600;
 +    private static final int IDLE_TICK_MS = 32;
++    private final TouhouInput input;
 +    private final TouhouTouchControls controls;
 +    private final TouhouMotionFile motion;
 +    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -671,14 +1531,17 @@ index 0000000..5a8ec45
 +    private int focusPointer = NO_POINTER;
 +    private float inputScale = 1f;
 +
-+    public TouhouTouchView(Context context, XServer xServer, TouhouMotionFile motion, Runnable openMenu) {
++    public TouhouTouchView(Context context, TouhouInput input, TouhouMotionFile motion, Runnable openMenu) {
 +        super(context);
 +        this.motion = motion;
-+        controls = new TouhouTouchControls((key, pressed) -> {
-+            if (pressed) xServer.injectKeyPress(key);
-+            else xServer.injectKeyRelease(key);
-+        }, motion);
++        this.input = input;
++        controls = new TouhouTouchControls(input, motion);
++        input.setOnPadPause(() -> {
++            controls.setPlaying(false);
++            cancelInput();
++        });
 +        longEscape = () -> {
++            input.clearPads();
 +            cancelInput();
 +            openMenu.run();
 +        };
@@ -697,7 +1560,10 @@ index 0000000..5a8ec45
 +    public void onWindowFocusChanged(boolean hasWindowFocus) {
 +        super.onWindowFocusChanged(hasWindowFocus);
 +        if (hasWindowFocus) scheduleTick();
-+        else cancelInput();
++        else {
++            input.clearPads();
++            cancelInput();
++        }
 +    }
 +
 +    @Override
@@ -785,7 +1651,7 @@ index 0000000..5a8ec45
 +                if (id == escapePointer) {
 +                    removeCallbacks(longEscape);
 +                    escapePointer = NO_POINTER;
-+                    if (escape.contains(x, y)) controls.escape(now);
++                    if (escape.contains(x, y)) input.pauseFromTouch(controls, now);
 +                    invalidate();
 +                } else if (id == modePointer) {
 +                    modePointer = NO_POINTER;
@@ -1075,6 +1941,18 @@ index 40a7b19..6b440cb 100644
 -</menu>
 \ No newline at end of file
 +</menu>
+diff --git a/app/src/main/res/menu/xserver_menu.xml b/app/src/main/res/menu/xserver_menu.xml
+index 81fd492..9eca198 100644
+--- a/app/src/main/res/menu/xserver_menu.xml
++++ b/app/src/main/res/menu/xserver_menu.xml
+@@ -4,6 +4,7 @@
+     <group android:checkableBehavior="none">
+         <item android:icon="@drawable/icon_keyboard" android:id="@+id/menu_item_keyboard" android:title="@string/keyboard" />
+         <item android:icon="@drawable/icon_input_controls" android:id="@+id/menu_item_input_controls" android:title="@string/input_controls" />
++        <item android:icon="@drawable/icon_input_controls" android:id="@+id/menu_item_th08_gamepad" android:title="@string/th08_gamepad" android:visible="false" />
+         <item android:icon="@drawable/icon_fullscreen" android:id="@+id/menu_item_toggle_fullscreen" android:title="@string/toggle_fullscreen" />
+         <item android:icon="@drawable/icon_task_manager" android:id="@+id/menu_item_task_manager" android:title="@string/task_manager" />
+         <item android:icon="@drawable/icon_active_windows" android:id="@+id/menu_item_active_windows" android:title="@string/active_windows" />
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 index 7470b18..63ea9f4 100644
 --- a/app/src/main/res/values/strings.xml
@@ -1097,6 +1975,424 @@ index 7470b18..63ea9f4 100644
      <string name="run">Run</string>
      <string name="edit">Edit</string>
      <string name="remove">Remove</string>
+diff --git a/app/src/main/res/values/th08_gamepad.xml b/app/src/main/res/values/th08_gamepad.xml
+new file mode 100644
+index 0000000..8444008
+--- /dev/null
++++ b/app/src/main/res/values/th08_gamepad.xml
+@@ -0,0 +1,19 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="th08_gamepad">永夜抄手柄设置</string>
++    <string name="th08_pad_common">通用手柄设置</string>
++    <string name="th08_pad_scope">选择要调整的手柄</string>
++    <string name="th08_pad_probe">点「录入」后按下手柄键。若按键已占用，两个动作会交换键位。也可点键名手动选择。</string>
++    <string name="th08_pad_last">识别到 %1$s。点「确定」保存设置。</string>
++    <string name="th08_pad_zone">左摇杆死区 %1$d%%　当前偏移 %2$d%%</string>
++    <string name="th08_pad_shot">射击 / 确认</string>
++    <string name="th08_pad_bomb">Bomb / 返回</string>
++    <string name="th08_pad_pause">暂停</string>
++    <string name="th08_pad_reset">恢复默认</string>
++    <string name="th08_pad_follow">跟随通用</string>
++    <string name="th08_pad_inherit">只修改当前手柄。设置与通用配置一致时，将跟随通用配置。</string>
++    <string name="th08_pad_duplicate">请先用下拉列表消除重复键位</string>
++    <string name="th08_pad_record">录入</string>
++    <string name="th08_pad_wait">取消</string>
++    <string name="th08_pad_prompt">请按下手柄键或扳机。已占用的键位会自动交换。</string>
++</resources>
+diff --git a/app/src/test/java/com/winlator/inputcontrols/TouhouInputTest.java b/app/src/test/java/com/winlator/inputcontrols/TouhouInputTest.java
+new file mode 100644
+index 0000000..4e4e2f4
+--- /dev/null
++++ b/app/src/test/java/com/winlator/inputcontrols/TouhouInputTest.java
+@@ -0,0 +1,387 @@
++package com.winlator.inputcontrols;
++
++import com.winlator.xserver.XKeycode;
++
++import org.junit.Test;
++
++import java.io.File;
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.nio.file.Files;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.EnumSet;
++import java.util.List;
++import java.util.Random;
++
++import static com.winlator.inputcontrols.ExternalController.*;
++import static com.winlator.inputcontrols.TouhouInput.*;
++import static com.winlator.xserver.XKeycode.*;
++import static org.junit.Assert.*;
++
++public class TouhouInputTest {
++    private final EnumSet<XKeycode> keys = EnumSet.noneOf(XKeycode.class);
++    private final List<String> edges = new ArrayList<>();
++    private final TouhouInput input = new TouhouInput((key, down) -> {
++        assertTrue("Duplicate transition: " + key, down ? keys.add(key) : keys.remove(key));
++        assertFalse(keys.contains(KEY_LEFT) && keys.contains(KEY_RIGHT));
++        assertFalse(keys.contains(KEY_UP) && keys.contains(KEY_DOWN));
++        edges.add((down ? "+" : "-") + key);
++    }, Profile.defaults());
++    private final TouhouTouchControls touch = new TouhouTouchControls(input, (state, x, y) -> {});
++
++    private void expect(XKeycode... expected) {
++        EnumSet<XKeycode> set = EnumSet.noneOf(XKeycode.class);
++        set.addAll(Arrays.asList(expected));
++        assertEquals(set, keys);
++    }
++
++    private void stick(float x, float y) {
++        input.motion(7, x, y, 0, 0, 0, 0, 0);
++    }
++
++    @Test public void radialThresholdAndReleaseHysteresis() {
++        stick(.2f, 0); expect();
++        stick(.15f, -.15f); expect(KEY_UP, KEY_RIGHT);
++        stick(.18f, 0); expect(KEY_RIGHT);
++        stick(.15f, 0); expect();
++        stick(.18f, 0); expect();
++        input.configure(new Profile(50, 0, 4, 1, 7));
++        stick(-.47f, 0); expect();
++        stick(-.51f, 0); expect(KEY_LEFT);
++        stick(-.41f, 0); expect(KEY_LEFT);
++        stick(-.39f, 0); expect();
++    }
++
++    @Test public void eightSectorsAndInvalidSamples() {
++        stick(0, -1); expect(KEY_UP);
++        stick(.7f, -.7f); expect(KEY_UP, KEY_RIGHT);
++        stick(1, .3f); expect(KEY_RIGHT);
++        stick(.8f, .4f); expect(KEY_RIGHT, KEY_DOWN);
++        stick(.3f, 1); expect(KEY_DOWN);
++        stick(-1, 1); expect(KEY_LEFT, KEY_DOWN);
++        stick(-1, 0); expect(KEY_LEFT);
++        stick(-1, -.6f); expect(KEY_LEFT, KEY_UP);
++        stick(Float.NaN, 1); expect();
++        stick(1, Float.POSITIVE_INFINITY); expect();
++    }
++
++    @Test public void releaseOldDirectionBeforePressingOpposite() {
++        stick(-1, 0);
++        stick(1, 0);
++        assertEquals(Arrays.asList("+KEY_LEFT", "-KEY_LEFT", "+KEY_RIGHT"), edges);
++    }
++
++    @Test public void dpadOverridesStickAndKeepsIndependentHatAndKeyState() {
++        stick(-1, 0);
++        input.direction(7, UP, true);
++        input.motion(7, -1, 0, .8f, 0, 0, 0, 2);
++        expect(KEY_UP, KEY_RIGHT);
++        stick(-1, 0); expect(KEY_UP);
++        input.direction(7, UP, false); expect(KEY_LEFT);
++    }
++
++    @Test public void diagonalKeySurvivesSeparateCardinalRelease() {
++        input.direction(7, UP, true);
++        input.direction(7, UP_LEFT, true);
++        input.direction(7, UP, false);
++        expect(KEY_LEFT, KEY_UP);
++        input.direction(7, UP_LEFT, false); expect();
++    }
++
++    @Test public void twoPadsOppositesCancelPerAxisAndDisconnectRestoresOtherPad() {
++        input.direction(7, RIGHT, true);
++        input.direction(12, LEFT, true);
++        input.direction(12, DOWN, true); expect(KEY_DOWN);
++        input.disconnect(12); expect(KEY_RIGHT);
++        input.disconnect(7); expect();
++    }
++
++    @Test public void heldShotAndFocusMergeWithTouchAndSurviveDisconnect() {
++        input.button(7, IDX_BUTTON_A, true, 0);
++        input.button(7, IDX_BUTTON_L1, true, 0);
++        touch.setPlaying(true);
++        touch.down(1, 0, 0);
++        touch.down(2, 0, 0);
++        input.disconnect(7);
++        expect(KEY_Z, KEY_SHIFT_L);
++        assertEquals(2, edges.size());
++        touch.up(2, 0, 0, 1);
++        touch.up(1, 0, 0, 2);
++        touch.tick(201); expect(KEY_Z);
++        touch.tick(202); expect();
++    }
++
++    @Test public void touchTailAndCancelCannotReleasePhysicalKeys() {
++        touch.setPlaying(true);
++        touch.down(1, 0, 0);
++        input.button(7, IDX_BUTTON_A, true, 0);
++        touch.up(1, 0, 0, 4);
++        touch.tick(210);
++        touch.cancel();
++        expect(KEY_Z);
++        assertEquals(1, edges.size());
++        input.button(7, IDX_BUTTON_A, false, 211); expect();
++    }
++
++    @Test public void menuSwipeTemporarilyOverridesHeldPadDirection() {
++        stick(1, 0);
++        touch.down(0, 0, 0);
++        touch.move(0, 0, 30, 100); expect(KEY_DOWN);
++        touch.tick(160); expect(KEY_RIGHT);
++    }
++
++    @Test public void relativeFileKeepsFractionalMotionAndResumesLatestStick() throws Exception {
++        File dir = Files.createTempDirectory("pad-motion-").toFile();
++        File packet = new File(dir, ".th08-touch");
++        try {
++            TouhouMotionFile channel = new TouhouMotionFile(dir);
++            TouhouTouchControls pad = new TouhouTouchControls(input, channel);
++            pad.setPlaying(true);
++            stick(-1, 0);
++            pad.down(9, 10, 10); expect(KEY_Z);
++            stick(.9f, -.8f); expect(KEY_Z);
++            pad.move(9, 17.25f, 11.125f, 5);
++            ByteBuffer data = ByteBuffer.wrap(Files.readAllBytes(packet.toPath())).order(ByteOrder.LITTLE_ENDIAN);
++            assertEquals(24, data.capacity());
++            assertEquals(0, data.getInt(0) & 1);
++            assertEquals(0x38485443, data.getInt(4));
++            assertEquals(1, data.getInt(12));
++            assertEquals(7.25f, data.getFloat(16), 0f);
++            assertEquals(1.125f, data.getFloat(20), 0f);
++            pad.up(9, 18f, 12.5f, 6); expect(KEY_Z, KEY_RIGHT, KEY_UP);
++            ByteBuffer release = ByteBuffer.wrap(Files.readAllBytes(packet.toPath())).order(ByteOrder.LITTLE_ENDIAN);
++            assertEquals(data.getInt(8), release.getInt(8));
++            assertEquals(1, release.getInt(12));
++            assertEquals(8f, release.getFloat(16), 0f);
++            assertEquals(2.5f, release.getFloat(20), 0f);
++            pad.down(10, 300f, 100f); expect(KEY_Z);
++            pad.up(10, 299f, 101.5f, 9); expect(KEY_Z, KEY_RIGHT, KEY_UP);
++            ByteBuffer retouch = ByteBuffer.wrap(Files.readAllBytes(packet.toPath())).order(ByteOrder.LITTLE_ENDIAN);
++            assertEquals(data.getInt(8), retouch.getInt(8));
++            assertEquals(7f, retouch.getFloat(16), 0f);
++            assertEquals(4f, retouch.getFloat(20), 0f);
++            pad.cancel(); expect(KEY_RIGHT, KEY_UP);
++            assertEquals(0, Files.readAllBytes(packet.toPath())[12]);
++        } finally {
++            packet.delete();
++            new File(dir, ".th08-stage").delete();
++            dir.delete();
++        }
++    }
++
++    @Test public void disconnectedStickDoesNotReturnAfterDrag() {
++        touch.setPlaying(true);
++        stick(-1, 0);
++        touch.down(1, 0, 0);
++        input.disconnect(7);
++        touch.up(1, 0, 0, 10);
++        touch.tick(210);
++        expect();
++    }
++
++    @Test public void shortBombGetsOneSixtyMillisecondPulseUntilRearmed() {
++        input.button(7, IDX_BUTTON_B, true, 1);
++        input.button(7, IDX_BUTTON_B, true, 20);
++        assertEquals(61, input.nextExpiry());
++        input.tick(60); expect(KEY_X);
++        input.tick(61); expect();
++        input.button(7, IDX_BUTTON_B, true, 80); expect();
++        input.button(7, IDX_BUTTON_B, false, 81);
++        input.button(7, IDX_BUTTON_B, true, 82);
++        input.button(7, IDX_BUTTON_B, false, 83); expect(KEY_X);
++        input.tick(142); expect();
++        assertEquals(Long.MAX_VALUE, input.nextExpiry());
++    }
++
++    @Test public void overlappingBombPulsesHaveOnePressAndOneRelease() {
++        input.button(7, IDX_BUTTON_B, true, 0);
++        touch.bomb(20);
++        input.tick(60); expect(KEY_X);
++        touch.tick(80); expect();
++        assertEquals(2, edges.size());
++    }
++
++    @Test public void pauseStopsTouchAndBlocksHeldShotAndMovementUntilNeutral() {
++        input.setOnPadPause(() -> touch.setPlaying(false));
++        touch.setPlaying(true);
++        touch.down(0, 1, 2);
++        stick(-1, 0);
++        input.button(7, IDX_BUTTON_A, true, 3);
++        input.button(7, IDX_BUTTON_START, true, 5);
++        expect(KEY_ESC);
++        assertFalse(touch.isPlaying());
++        input.tick(65); expect();
++        stick(-.9f, 0); expect();
++        stick(0, 0);
++        stick(0, 1); expect(KEY_DOWN);
++        input.button(7, IDX_BUTTON_A, false, 70);
++        input.button(7, IDX_BUTTON_A, true, 71); expect(KEY_Z, KEY_DOWN);
++    }
++
++    @Test public void touchPauseDuringDragDoesNotBrieflyRestoreTheStick() {
++        touch.setPlaying(true);
++        touch.down(1, 0, 0);
++        stick(-1, 0);
++        input.pauseFromTouch(touch, 10);
++        assertEquals(Arrays.asList("+KEY_Z", "-KEY_Z", "+KEY_ESC"), edges);
++        touch.tick(70); expect();
++    }
++
++    @Test public void touchPauseAlsoBlocksExistingPadHolds() {
++        input.button(3, IDX_BUTTON_L1, true, 0);
++        input.direction(3, LEFT, true);
++        input.pauseFromTouch(touch, 10); expect(KEY_ESC);
++        touch.tick(70); expect();
++        input.direction(3, LEFT, false);
++        input.direction(3, UP, true); expect(KEY_UP);
++    }
++
++    @Test public void dualReportedTriggerAndHysteresisProduceSingleFocusHold() {
++        input.configure(new Profile(20, 0, IDX_BUTTON_L2, 1, 7));
++        input.motion(7, 0, 0, 0, 0, .55f, 0, 1); expect();
++        input.motion(7, 0, 0, 0, 0, .61f, 0, 2); expect(KEY_SHIFT_L);
++        input.button(7, IDX_BUTTON_L2, true, 3);
++        input.motion(7, 0, 0, 0, 0, .45f, 0, 4);
++        input.button(7, IDX_BUTTON_L2, false, 5); expect(KEY_SHIFT_L);
++        input.motion(7, 0, 0, 0, 0, .39f, 0, 6); expect();
++        assertEquals(2, edges.size());
++    }
++
++    @Test public void remappingClearsOldHoldsAndPendingPulses() {
++        input.button(7, IDX_BUTTON_A, true, 0);
++        input.button(7, IDX_BUTTON_B, true, 1);
++        input.configure(new Profile(30, 12, 27, 28, 30));
++        expect();
++        assertEquals(Long.MAX_VALUE, input.nextExpiry());
++        input.button(7, IDX_BUTTON_A, true, 10); expect();
++        input.button(7, 12, true, 11);
++        input.button(7, 27, true, 12); expect(KEY_Z, KEY_SHIFT_L);
++        input.button(7, 28, true, 13); expect(KEY_Z, KEY_SHIFT_L, KEY_X);
++        input.button(7, 30, true, 14); expect(KEY_ESC);
++    }
++
++    @Test public void badSettingsFailBeforeReplacingProfile() {
++        assertThrows(IllegalArgumentException.class, () -> new Profile(20, 1, 1, 2, 3));
++        assertThrows(IllegalArgumentException.class, () -> new Profile(4, 0, 1, 2, 3));
++        assertThrows(IllegalArgumentException.class, () -> new Profile(61, 0, 1, 2, 3));
++        assertThrows(IllegalArgumentException.class, () -> new Profile(20, 0, 1, 2, 31));
++        assertThrows(IllegalArgumentException.class, () -> new Profile(20, -1, 1, 2, 3));
++    }
++
++    @Test public void disconnectAndIdReuseClearKeysAndDeadlinesIndependently() {
++        input.button(7, 0, true, 1);
++        input.button(7, 1, true, 2);
++        input.button(8, 0, true, 3);
++        input.button(8, 1, true, 4);
++        input.disconnect(7);
++        expect(KEY_Z, KEY_X);
++        assertEquals(64, input.nextExpiry());
++        input.disconnect(8); expect();
++        input.button(7, 1, true, 5); expect(KEY_X);
++        input.clearPads();
++        input.tick(500); expect();
++    }
++
++    @Test public void seededMixedDeviceStreamNeverSendsUnbalancedOrOppositeEdges() {
++        Random random = new Random(0x54483038L);
++        for (int i = 0; i < 25000; i++) {
++            int id = random.nextInt(3) + 1;
++            switch (random.nextInt(10)) {
++                case 0: case 1:
++                    input.button(id, new int[]{0, 1, 4, 7}[random.nextInt(4)], random.nextBoolean(), i); break;
++                case 2: input.disconnect(id); break;
++                case 3: input.direction(id, 1 << random.nextInt(8), random.nextBoolean()); break;
++                case 4: touch.setPlaying(true); touch.down(id, 0, 0); break;
++                case 5: touch.up(id, i % 10, 0, i); break;
++                case 6: touch.bomb(i); break;
++                case 7: touch.cancel(); break;
++                default:
++                    input.motion(id, random.nextFloat()*2-1, random.nextFloat()*2-1,
++                            random.nextInt(3)-1, random.nextInt(3)-1, 0, 0, i);
++            }
++            input.tick(i);
++            touch.tick(i);
++        }
++        input.clearPads();
++        touch.cancel();
++        expect();
++        assertEquals(Long.MAX_VALUE, input.nextExpiry());
++    }
++    @Test public void holdingStillSuppressesDirectionUntilOnlyThePrimaryIsLifted() {
++        stick(1, 0);
++        touch.setPlaying(true);
++        touch.down(1, 40, 60); expect(KEY_Z);
++        touch.down(2, 7, 9); expect(KEY_Z, KEY_SHIFT_L);
++        stick(-1, 0); expect(KEY_Z, KEY_SHIFT_L);
++        touch.up(2, 8, 9, 8); expect(KEY_Z);
++        touch.up(1, 40, 60, 9); expect(KEY_LEFT, KEY_Z);
++        touch.tick(209); expect(KEY_LEFT);
++    }
++
++    @Test public void cancelledDragRestoresOnlyTheCurrentHeldDirection() {
++        touch.setPlaying(true);
++        stick(-1, 0);
++        touch.down(1, 2, 3);
++        touch.move(1, 10, 9, 15);
++        input.direction(7, DOWN, true);
++        touch.cancel(); expect(KEY_DOWN);
++        touch.up(1, 15, 10, 21); expect(KEY_DOWN);
++        input.direction(7, DOWN, false); expect(KEY_LEFT);
++    }
++
++    @Test public void contactEndsAfterFinalPacketEvenWithoutMove() {
++        final List<String> stream = new ArrayList<>();
++        TouhouInput mix = new TouhouInput((key, down) -> stream.add((down ? "+" : "-") + key), Profile.defaults());
++        TouhouTouchControls controls = new TouhouTouchControls(mix,
++                (state, x, y) -> stream.add(state + " " + x + " " + y));
++        controls.setPlaying(true);
++        mix.direction(2, RIGHT, true);
++        stream.clear();
++        controls.down(0, 19, 20);
++        controls.up(0, 21, 16, 12);
++        assertEquals(Arrays.asList("-KEY_RIGHT", "+KEY_Z", "MOVEMENT 2.0 -4.0", "+KEY_RIGHT"), stream);
++    }
++
++    @Test public void learningAnAssignedButtonSwapsWithoutChangingTheOriginal() {
++        Profile p = Profile.defaults();
++        Profile next = p.remap(1, p.shot);
++        assertTrue(next.sameAs(new Profile(20, 4, 0, 1, 7)));
++        assertTrue(p.sameAs(Profile.defaults()));
++        assertTrue(next.remap(0, 30).sameAs(new Profile(20, 30, 0, 1, 7)));
++        assertTrue(next.sameAs(next.remap(3, next.pause)));
++        assertThrows(IllegalArgumentException.class, () -> p.remap(4, 1));
++        assertThrows(IllegalArgumentException.class, () -> p.remap(0, 31));
++    }
++
++    @Test public void everyActionCanLearnAnyOfThe31ButtonCodes() {
++        Profile p = Profile.defaults();
++        for (int action = 0; action < 4; action++) {
++            for (int key = 0; key < BUTTON_COUNT; key++) {
++                p = p.remap(action, key);
++                int[] actual = {p.shot, p.focus, p.bomb, p.pause};
++                assertEquals(key, actual[action]);
++                assertEquals(20, p.zone);
++            }
++        }
++    }
++
++    @Test public void pauseFromControllerReleasesBothTouchKeysBeforeEscape() {
++        input.setOnPadPause(() -> touch.setPlaying(false));
++        touch.setPlaying(true);
++        touch.down(3, 0, 1);
++        touch.down(4, 1, 2); expect(KEY_Z, KEY_SHIFT_L);
++        input.button(7, IDX_BUTTON_START, true, 23);
++        expect(KEY_ESC);
++        assertEquals("+KEY_ESC", edges.get(edges.size() - 1));
++    }
++
++    @Test public void touchEscapeCancelsUnexpiredMenuConfirmAndPendingPointer() {
++        touch.down(3, 8, 9);
++        touch.up(3, 8, 9, 1); expect(KEY_Z);
++        touch.down(4, 8, 9);
++        input.pauseFromTouch(touch, 2); expect(KEY_ESC);
++        touch.up(4, 8, 9, 3); expect(KEY_ESC);
++        touch.tick(62); expect();
++    }
++}
 diff --git a/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java b/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java
 new file mode 100644
 index 0000000..51adcec

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="PadCheck" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#11151d</item>
+        <item name="android:statusBarColor">#11151d</item>
+        <item name="android:navigationBarColor">#11151d</item>
+        <item name="android:colorAccent">#7ad8cb</item>
+    </style>
+    <string name="app_name">TH08 手柄检测</string>
+    <string name="map">按键设置</string>
+    <string name="copy">复制记录</string>
+    <string name="copied">检测记录已复制</string>
+    <string name="no_pad">等待手柄连接　可先试用右侧触控板</string>
+    <string name="pad_count">已连接 %1$d 只手柄　%2$s</string>
+    <string name="tip">点右侧「战斗」后拖动，抬手检查方向是否恢复。</string>
+    <string name="io_error">无法打开测试文件，请检查本机可用空间。</string>
+</resources>
