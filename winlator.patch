@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index 5a2f248..de303db 100644
+index 5a2f248..d4f9d90 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -8,8 +8,8 @@ android {
@@ -8,8 +8,8 @@ index 5a2f248..de303db 100644
          targetSdkVersion 28
 -        versionCode 33
 -        versionName "11.2"
-+        versionCode 37
-+        versionName "0.1.4"
++        versionCode 38
++        versionName "0.1.6"
      }
  
      buildTypes {
@@ -360,7 +360,7 @@ index 18acd68..eeb1016 100644
          dialog.setTitle(R.string.input_controls);
 diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java b/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java
 new file mode 100644
-index 0000000..a227957
+index 0000000..8ab8219
 --- /dev/null
 +++ b/app/src/main/java/com/winlator/inputcontrols/TouhouMotionFile.java
 @@ -0,0 +1,62 @@
@@ -402,7 +402,7 @@ index 0000000..a227957
 +        sequence.incrementAndGet();
 +        mapped.putInt(4, MAGIC);
 +        mapped.putInt(8, epoch);
-+        mapped.putInt(12, state == TouhouTouchControls.MotionState.DRAGGING ? 1 : 0);
++        mapped.putInt(12, state == TouhouTouchControls.MotionState.MOVEMENT ? 1 : 0);
 +        mapped.putFloat(16, x);
 +        mapped.putFloat(20, y);
 +        mapped.putInt(0, sequence.incrementAndGet());
@@ -428,10 +428,10 @@ index 0000000..a227957
 +}
 diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
 new file mode 100644
-index 0000000..436afb3
+index 0000000..06c94f7
 --- /dev/null
 +++ b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,195 @@
 +package com.winlator.inputcontrols;
 +
 +import com.winlator.xserver.XKeycode;
@@ -452,7 +452,7 @@ index 0000000..436afb3
 +        void setPressed(XKeycode key, boolean pressed);
 +    }
 +
-+    public enum MotionState { IDLE, DRAGGING }
++    public enum MotionState { IDLE, MOVEMENT }
 +
 +    public interface MotionSink {
 +        void update(MotionState state, float x, float y);
@@ -528,7 +528,6 @@ index 0000000..436afb3
 +            menuBack = false;
 +            shootUntil = 0;
 +            if (playing) {
-+                motion.update(MotionState.DRAGGING, dragX, dragY);
 +                setPressed(XKeycode.KEY_Z, true);
 +            }
 +        } else if (secondaryPointer == NO_POINTER) {
@@ -545,7 +544,7 @@ index 0000000..436afb3
 +        if (playing) {
 +            dragX += dx;
 +            dragY += dy;
-+            if (dx != 0 || dy != 0) motion.update(MotionState.DRAGGING, dragX, dragY);
++            if (dx != 0 || dy != 0) motion.update(MotionState.MOVEMENT, dragX, dragY);
 +        } else {
 +            float distance = Math.max(Math.abs(dx), Math.abs(dy));
 +            if (distance > menuTapSlop) menuMoved = true;
@@ -561,13 +560,14 @@ index 0000000..436afb3
 +        previousY = y;
 +    }
 +
-+    public void up(int pointer, long now) {
++    public void up(int pointer, float x, float y, long now) {
 +        if (pointer == secondaryPointer) {
 +            secondaryPointer = NO_POINTER;
 +        } else if (pointer == primaryPointer) {
++            move(pointer, x, y, now);
 +            primaryPointer = NO_POINTER;
 +            if (playing) {
-+                stopDrag();
++                // Keep the cumulative position readable across lifts until the guest samples it.
 +                shootUntil = now + SHOT_TAIL_MS;
 +            } else if (menuBack || !menuMoved) {
 +                tap(menuBack ? XKeycode.KEY_X : XKeycode.KEY_Z, now);
@@ -608,10 +608,6 @@ index 0000000..436afb3
 +        primaryPointer = secondaryPointer = NO_POINTER;
 +        focusButtonHeld = false;
 +        shootUntil = nextMenuStep = 0;
-+        stopDrag();
-+    }
-+
-+    private void stopDrag() {
 +        dragX = dragY = 0f;
 +        motion.update(MotionState.IDLE, 0f, 0f);
 +    }
@@ -633,10 +629,10 @@ index 0000000..436afb3
 +}
 diff --git a/app/src/main/java/com/winlator/widget/TouhouTouchView.java b/app/src/main/java/com/winlator/widget/TouhouTouchView.java
 new file mode 100644
-index 0000000..6566a3b
+index 0000000..5a8ec45
 --- /dev/null
 +++ b/app/src/main/java/com/winlator/widget/TouhouTouchView.java
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,265 @@
 +package com.winlator.widget;
 +
 +import android.content.Context;
@@ -799,8 +795,7 @@ index 0000000..6566a3b
 +                    focusPointer = NO_POINTER;
 +                    controls.setFocusButtonHeld(false);
 +                } else {
-+                    if (!controls.isPlaying()) controls.move(id, x * inputScale, y * inputScale, now);
-+                    controls.up(id, now);
++                    controls.up(id, x * inputScale, y * inputScale, now);
 +                }
 +                break;
 +            default:
@@ -1104,10 +1099,10 @@ index 7470b18..63ea9f4 100644
      <string name="remove">Remove</string>
 diff --git a/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java b/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java
 new file mode 100644
-index 0000000..aa76a0c
+index 0000000..51adcec
 --- /dev/null
 +++ b/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,158 @@
 +package com.winlator.inputcontrols;
 +
 +import com.winlator.xserver.XKeycode;
@@ -1123,7 +1118,7 @@ index 0000000..aa76a0c
 +
 +public class TouhouTouchControlsTest {
 +    @Test
-+    public void dragKeepsTheRatioBetweenAxesAndStopsOnRelease() {
++    public void dragKeepsTheRatioBetweenAxesAndReleasesFocusAfterUp() {
 +        EnumSet<XKeycode> keys = EnumSet.noneOf(XKeycode.class);
 +        float[] vector = new float[2];
 +        AtomicReference<TouhouTouchControls.MotionState> packet = new AtomicReference<>();
@@ -1149,14 +1144,30 @@ index 0000000..aa76a0c
 +        assertEquals(2f, vector[1], 0f);
 +        assertTrue(keys.contains(XKeycode.KEY_SHIFT_L));
 +
-+        controls.up(1, 20);
-+        assertEquals(TouhouTouchControls.MotionState.IDLE, packet.get());
-+        assertEquals(0f, vector[0], 0f);
-+        assertEquals(0f, vector[1], 0f);
++        controls.up(1, 19f, 22.25f, 20);
++        assertEquals(TouhouTouchControls.MotionState.MOVEMENT, packet.get());
++        assertEquals(9f, vector[0], 0f);
++        assertEquals(2.25f, vector[1], 0f);
 +        assertFalse(keys.contains(XKeycode.KEY_SHIFT_L));
 +        assertTrue(keys.contains(XKeycode.KEY_Z));
 +        controls.tick(220);
 +        assertTrue(keys.isEmpty());
++    }
++
++    @Test
++    public void shortSwipeKeepsTheUpCoordinateEvenWithoutAMoveEvent() {
++        float[] vector = new float[2];
++        TouhouTouchControls controls = new TouhouTouchControls((key, pressed) -> {}, (state, x, y) -> {
++            vector[0] = x;
++            vector[1] = y;
++        });
++
++        controls.setPlaying(true);
++        controls.down(1, 70f, 30f);
++        controls.up(1, 90f, 25f, 6);
++
++        assertEquals(20f, vector[0], 0f);
++        assertEquals(-5f, vector[1], 0f);
 +    }
 +
 +    @Test
@@ -1190,7 +1201,7 @@ index 0000000..aa76a0c
 +        assertEquals(EnumSet.of(XKeycode.KEY_SHIFT_L), keys);
 +        controls.down(1, 0f, 0f);
 +        assertEquals(EnumSet.of(XKeycode.KEY_SHIFT_L, XKeycode.KEY_Z), keys);
-+        controls.up(1, 30);
++        controls.up(1, 0f, 0f, 30);
 +        assertTrue(controls.isFocusing());
 +        controls.setFocusButtonHeld(false);
 +        assertFalse(controls.isFocusing());
@@ -1207,12 +1218,12 @@ index 0000000..aa76a0c
 +        controls.setMenuTapSlop(4f);
 +        controls.down(1, 0f, 0f);
 +        controls.move(1, 8f, 0f, 10);
-+        controls.up(1, 20);
++        controls.up(1, 8f, 0f, 20);
 +        assertTrue(keys.isEmpty());
 +    }
 +
 +    @Test
-+    public void liftAndRetouchBeginAFreshDragWithoutAJump() {
++    public void retouchKeepsUnreadMotionAndAddsOnlyTheNewRelativeDelta() {
 +        float[] vector = new float[2];
 +        TouhouTouchControls controls = new TouhouTouchControls((key, pressed) -> {}, (state, x, y) -> {
 +            vector[0] = x;
@@ -1222,13 +1233,13 @@ index 0000000..aa76a0c
 +        controls.setPlaying(true);
 +        controls.down(1, 5f, 5f);
 +        controls.move(1, 17f, 9f, 4);
-+        controls.up(1, 5);
++        controls.up(1, 17f, 9f, 5);
 +        controls.down(2, 100f, 200f);
-+        assertEquals(0f, vector[0], 0f);
-+        assertEquals(0f, vector[1], 0f);
++        assertEquals(12f, vector[0], 0f);
++        assertEquals(4f, vector[1], 0f);
 +        controls.move(2, 105f, 202f, 8);
-+        assertEquals(5f, vector[0], 0f);
-+        assertEquals(2f, vector[1], 0f);
++        assertEquals(17f, vector[0], 0f);
++        assertEquals(6f, vector[1], 0f);
 +        controls.cancel();
 +        assertEquals(0f, vector[0], 0f);
 +        assertEquals(0f, vector[1], 0f);
