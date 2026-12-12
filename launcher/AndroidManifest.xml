@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.zun.th08.touch" android:versionName="0.2.0" android:versionCode="42">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <application android:label="永夜抄 · 触控版" android:icon="@drawable/moon"
+        android:theme="@style/Night" android:allowBackup="false" android:extractNativeLibs="false">
+        <activity android:name="night.touch.Home" android:exported="true" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name="night.touch.Play" android:exported="false"
+            android:screenOrientation="sensorLandscape" android:process=":game"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|screenLayout|density|fontScale|colorMode">
+            <meta-data android:name="android.app.lib_name" android:value="th08"/>
+        </activity>
+    </application>
+</manifest>

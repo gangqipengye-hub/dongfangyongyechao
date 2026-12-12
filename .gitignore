@@ -1,3 +1,9 @@
 /winlator-app/
 /.build/
 /dist/
+*.keystore
+*.jks
+*.apk
+*.apk.idsig
+*.pyc
+/engine/target/
