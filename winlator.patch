@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index 5a2f248..4fc5304 100644
+index 5a2f248..27efb29 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -8,8 +8,8 @@ android {
@@ -8,8 +8,8 @@ index 5a2f248..4fc5304 100644
          targetSdkVersion 28
 -        versionCode 33
 -        versionName "11.2"
-+        versionCode 39
-+        versionName "0.1.7"
++        versionCode 40
++        versionName "0.1.8"
      }
  
      buildTypes {
@@ -160,7 +160,7 @@ index dd126b1..bbbcdc8 100644
 \ No newline at end of file
 +}
 diff --git a/app/src/main/java/com/winlator/XServerDisplayActivity.java b/app/src/main/java/com/winlator/XServerDisplayActivity.java
-index 18acd68..eeb1016 100644
+index 18acd68..dd311eb 100644
 --- a/app/src/main/java/com/winlator/XServerDisplayActivity.java
 +++ b/app/src/main/java/com/winlator/XServerDisplayActivity.java
 @@ -8,7 +8,10 @@ import android.content.Context;
@@ -182,7 +182,15 @@ index 18acd68..eeb1016 100644
  import android.widget.Spinner;
  
  import androidx.annotation.NonNull;
-@@ -65,6 +69,7 @@ import com.winlator.core.WineUtils;
+@@ -49,6 +53,7 @@ import com.winlator.core.DefaultVersion;
+ import com.winlator.core.EnvVars;
+ import com.winlator.core.FileUtils;
+ import com.winlator.core.GeneralComponents;
++import com.winlator.core.GPUHelper;
+ import com.winlator.core.KeyValueSet;
+ import com.winlator.core.LocaleHelper;
+ import com.winlator.core.PreloaderDialog;
+@@ -65,6 +70,7 @@ import com.winlator.core.WineUtils;
  import com.winlator.inputcontrols.ControlsProfile;
  import com.winlator.inputcontrols.ExternalController;
  import com.winlator.inputcontrols.InputControlsManager;
@@ -190,7 +198,7 @@ index 18acd68..eeb1016 100644
  import com.winlator.math.Mathf;
  import com.winlator.renderer.GLRenderer;
  import com.winlator.services.ForegroundService;
-@@ -72,6 +77,7 @@ import com.winlator.widget.FrameRating;
+@@ -72,6 +78,7 @@ import com.winlator.widget.FrameRating;
  import com.winlator.widget.InputControlsView;
  import com.winlator.widget.MagnifierView;
  import com.winlator.widget.TouchpadView;
@@ -198,7 +206,7 @@ index 18acd68..eeb1016 100644
  import com.winlator.widget.XServerView;
  import com.winlator.winhandler.TaskManagerDialog;
  import com.winlator.winhandler.WinHandler;
-@@ -103,9 +109,12 @@ import java.util.Iterator;
+@@ -103,9 +110,12 @@ import java.util.Iterator;
  import java.util.concurrent.Executors;
  
  public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
@@ -211,7 +219,7 @@ index 18acd68..eeb1016 100644
      private XEnvironment environment;
      private DrawerLayout drawerLayout;
      private Container container;
-@@ -141,6 +150,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -141,6 +151,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      public void onCreate(Bundle savedInstanceState) {
          AppUtils.setActivityTheme(this);
          super.onCreate(savedInstanceState);
@@ -219,7 +227,7 @@ index 18acd68..eeb1016 100644
          AppUtils.hideSystemUI(this);
          AppUtils.keepScreenOn(this);
          setContentView(R.layout.xserver_display_activity);
-@@ -233,7 +243,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -233,7 +244,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
          preloaderDialog.show(R.string.starting_up);
  
          inputControlsManager = new InputControlsManager(this);
@@ -228,7 +236,7 @@ index 18acd68..eeb1016 100644
          xServer.setWinHandler(winHandler);
          final boolean[] flags = {false, shortcut != null || getIntent().hasExtra("exec_path")};
          xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
-@@ -296,6 +306,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -296,6 +307,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      @Override
      public void onWindowFocusChanged(boolean hasFocus) {
          super.onWindowFocusChanged(hasFocus);
@@ -236,7 +244,7 @@ index 18acd68..eeb1016 100644
  
          if (hasFocus) {
              if (capturePointerOnExternalMouse) {
-@@ -325,6 +336,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -325,6 +337,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
  
      @Override
      public void onPause() {
@@ -244,7 +252,7 @@ index 18acd68..eeb1016 100644
          ForegroundService.onPauseSession(this);
          super.onPause();
          if (environment != null && !isInPictureInPictureMode()) {
-@@ -337,6 +349,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -337,6 +350,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
          super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
          ForegroundService.setPipMode(isInPictureInPictureMode);
@@ -252,7 +260,7 @@ index 18acd68..eeb1016 100644
      }
  
      @Override
-@@ -351,6 +364,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -351,6 +365,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      public void onBackPressed() {
          if (environment != null) {
              if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
@@ -260,7 +268,7 @@ index 18acd68..eeb1016 100644
                  drawerLayout.openDrawer(GravityCompat.START);
              }
              else drawerLayout.closeDrawers();
-@@ -383,7 +397,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -383,7 +398,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                  break;
              case R.id.menu_item_magnifier:
                  if (magnifierView == null) {
@@ -269,7 +277,17 @@ index 18acd68..eeb1016 100644
                      magnifierView = new MagnifierView(this);
                      magnifierView.setZoomButtonCallback((value) -> {
                          renderer.setMagnifierZoom(Mathf.clamp(renderer.getMagnifierZoom() + value, 1.0f, 3.0f));
-@@ -582,6 +596,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -548,6 +563,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+ 
+         if (graphicsDriver[0].equals(GraphicsDrivers.VORTEK)) {
+             VortekRendererComponent.Options options = VortekRendererComponent.Options.fromKeyValueSet(this, graphicsDriverConfig[0]);
++            if (th08Touch && options.presentMode == GPUHelper.VkPresentMode.FIFO.ordinal() && options.maxFramerate == 0) {
++                options.maxFramerate = TH08_TARGET_FPS;
++            }
+             VortekRendererComponent vortekRendererComponent = new VortekRendererComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.VORTEK_SERVER_PATH), options);
+             environment.addComponent(vortekRendererComponent);
+         }
+@@ -582,6 +600,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
      private void setupUI() {
          FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
          xServerView = new XServerView(this, xServer);
@@ -277,7 +295,7 @@ index 18acd68..eeb1016 100644
          final GLRenderer renderer = xServerView.getRenderer();
          renderer.setCursorVisible(false);
          renderer.setCursorColor(preferences.getInt("cursor_color", 0xffffff));
-@@ -589,6 +604,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -589,6 +608,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
          renderer.setForceWindowsFullscreen(shortcut != null && shortcut.getExtra("forceFullscreen", "0").equals("1"));
  
          xServer.setRenderer(renderer);
@@ -285,7 +303,7 @@ index 18acd68..eeb1016 100644
          rootView.addView(xServerView);
  
          globalCursorSpeed = preferences.getFloat("cursor_speed", 1.0f);
-@@ -599,6 +615,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -599,6 +619,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
          touchpadView.setFourFingersTapCallback(() -> {
              if (!drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.openDrawer(GravityCompat.START);
          });
@@ -295,7 +313,7 @@ index 18acd68..eeb1016 100644
          rootView.addView(touchpadView);
  
          inputControlsView = new InputControlsView(this);
-@@ -631,6 +650,62 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
+@@ -631,6 +654,62 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
          AppUtils.observeSoftKeyboardVisibility(drawerLayout, renderer::setScreenOffsetYRelativeToCursor);
      }
  
@@ -328,8 +346,12 @@ index 18acd68..eeb1016 100644
 +    }
 +
 +    private void requestTh08RefreshRate() {
-+        Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? getDisplay()
-+                : getWindowManager().getDefaultDisplay();
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++            xServerView.setPreferredFrameRate(TH08_TARGET_FPS);
++            return;
++        }
++
++        Display display = getWindowManager().getDefaultDisplay();
 +        if (display == null) return;
 +
 +        Display.Mode current = display.getMode();
@@ -346,13 +368,9 @@ index 18acd68..eeb1016 100644
 +        }
 +        if (preferred == null) return;
 +
-+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-+            xServerView.setPreferredFrameRate(preferred.getRefreshRate());
-+        } else {
-+            android.view.WindowManager.LayoutParams attributes = getWindow().getAttributes();
-+            attributes.preferredDisplayModeId = preferred.getModeId();
-+            getWindow().setAttributes(attributes);
-+        }
++        android.view.WindowManager.LayoutParams attributes = getWindow().getAttributes();
++        attributes.preferredDisplayModeId = preferred.getModeId();
++        getWindow().setAttributes(attributes);
 +    }
 +
      private void showInputControlsDialog() {
@@ -428,10 +446,10 @@ index 0000000..8ab8219
 +}
 diff --git a/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
 new file mode 100644
-index 0000000..06c94f7
+index 0000000..43f67c6
 --- /dev/null
 +++ b/app/src/main/java/com/winlator/inputcontrols/TouhouTouchControls.java
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,211 @@
 +package com.winlator.inputcontrols;
 +
 +import com.winlator.xserver.XKeycode;
@@ -466,6 +484,8 @@ index 0000000..06c94f7
 +    private int secondaryPointer = NO_POINTER;
 +    private float previousX;
 +    private float previousY;
++    private float secondaryX;
++    private float secondaryY;
 +    private float dragX;
 +    private float dragY;
 +    private float menuTapSlop = 5f;
@@ -532,13 +552,21 @@ index 0000000..06c94f7
 +            }
 +        } else if (secondaryPointer == NO_POINTER) {
 +            secondaryPointer = pointer;
++            secondaryX = x;
++            secondaryY = y;
 +            menuBack = !playing;
 +        }
 +        updateFocus();
 +    }
 +
 +    public void move(int pointer, float x, float y, long now) {
-+        if (pointer != primaryPointer) return;
++        if (pointer != primaryPointer) {
++            if (playing && pointer == secondaryPointer) {
++                secondaryX = x;
++                secondaryY = y;
++            }
++            return;
++        }
 +        float dx = x - previousX;
 +        float dy = y - previousY;
 +        if (playing) {
@@ -566,7 +594,13 @@ index 0000000..06c94f7
 +        } else if (pointer == primaryPointer) {
 +            move(pointer, x, y, now);
 +            primaryPointer = NO_POINTER;
-+            if (playing) {
++            if (playing && secondaryPointer != NO_POINTER) {
++                // The remaining finger starts at its own position without moving the player.
++                primaryPointer = secondaryPointer;
++                secondaryPointer = NO_POINTER;
++                previousX = secondaryX;
++                previousY = secondaryY;
++            } else if (playing) {
 +                // Keep the cumulative position readable across lifts until the guest samples it.
 +                shootUntil = now + SHOT_TAIL_MS;
 +            } else if (menuBack || !menuMoved) {
@@ -1105,10 +1139,10 @@ index 7470b18..63ea9f4 100644
      <string name="remove">Remove</string>
 diff --git a/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java b/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java
 new file mode 100644
-index 0000000..51adcec
+index 0000000..9ac117d
 --- /dev/null
 +++ b/app/src/test/java/com/winlator/inputcontrols/TouhouTouchControlsTest.java
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,196 @@
 +package com.winlator.inputcontrols;
 +
 +import com.winlator.xserver.XKeycode;
@@ -1156,7 +1190,45 @@ index 0000000..51adcec
 +        assertEquals(2.25f, vector[1], 0f);
 +        assertFalse(keys.contains(XKeycode.KEY_SHIFT_L));
 +        assertTrue(keys.contains(XKeycode.KEY_Z));
-+        controls.tick(220);
++        controls.up(2, 40f, 40f, 25);
++        controls.tick(225);
++        assertTrue(keys.isEmpty());
++    }
++
++    @Test
++    public void remainingFingerContinuesDraggingWithoutJumpOrShotRelease() {
++        EnumSet<XKeycode> keys = EnumSet.noneOf(XKeycode.class);
++        float[] vector = new float[2];
++        TouhouTouchControls controls = new TouhouTouchControls((key, pressed) -> {
++            if (pressed) keys.add(key);
++            else keys.remove(key);
++        }, (state, x, y) -> {
++            vector[0] = x;
++            vector[1] = y;
++        });
++
++        controls.setPlaying(true);
++        controls.down(1, 5f, 5f);
++        controls.move(1, 15f, 9f, 10);
++        controls.down(2, 100f, 200f);
++        assertEquals(EnumSet.of(XKeycode.KEY_Z, XKeycode.KEY_SHIFT_L), keys);
++        controls.move(2, 140f, 180f, 15);
++        assertEquals(10f, vector[0], 0f);
++        assertEquals(4f, vector[1], 0f);
++
++        controls.up(1, 17f, 10f, 25);
++        assertEquals(12f, vector[0], 0f);
++        assertEquals(5f, vector[1], 0f);
++        controls.tick(275);
++        assertEquals(EnumSet.of(XKeycode.KEY_Z), keys);
++
++        controls.move(2, 145f, 175f, 280);
++        assertEquals(17f, vector[0], 0f);
++        assertEquals(0f, vector[1], 0f);
++        controls.up(2, 150f, 176f, 290);
++        assertEquals(22f, vector[0], 0f);
++        assertEquals(1f, vector[1], 0f);
++        controls.tick(490);
 +        assertTrue(keys.isEmpty());
 +    }
 +
